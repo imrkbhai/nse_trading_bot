@@ -1,0 +1,68 @@
+//@version=6
+indicator("EMA + VWAP RKY", shorttitle = "EMA + VWAP RKY", overlay = true)
+
+// ─────────────────────────────────────────────
+// 1. HIGHER TIMEFRAME EMAs
+// ─────────────────────────────────────────────
+g_ema = "Higher Timeframe EMAs"
+emaLen = input.int(20, "EMA Length", minval = 1, group = g_ema)
+show1  = input.bool(true, "TF 1", inline = "1", group = g_ema)
+tf1    = input.timeframe("5", "", inline = "1", group = g_ema)
+show2  = input.bool(true, "TF 2", inline = "2", group = g_ema)
+tf2    = input.timeframe("15", "", inline = "2", group = g_ema)
+show3  = input.bool(true, "TF 3", inline = "3", group = g_ema)
+tf3    = input.timeframe("60", "", inline = "3", group = g_ema)
+show4  = input.bool(true, "TF 4", inline = "4", group = g_ema)
+tf4    = input.timeframe("240", "", inline = "4", group = g_ema)
+show5  = input.bool(true, "TF 5", inline = "5", group = g_ema)
+tf5    = input.timeframe("D", "", inline = "5", group = g_ema)
+
+chartEma = ta.ema(close, emaLen)
+
+// Higher TF: last completed bar's EMA (no repainting). Same or lower TF: the chart's own EMA.
+f_htfEma(tf) =>
+    timeframe.in_seconds(tf) <= timeframe.in_seconds() ? chartEma :
+     request.security(syminfo.tickerid, tf, ta.ema(close, emaLen)[1], lookahead = barmerge.lookahead_on)
+
+ema1 = f_htfEma(tf1)
+ema2 = f_htfEma(tf2)
+ema3 = f_htfEma(tf3)
+ema4 = f_htfEma(tf4)
+ema5 = f_htfEma(tf5)
+
+plot(show1 ? ema1 : na, "EMA TF 1", color = #ff0000, linewidth = 2)
+plot(show2 ? ema2 : na, "EMA TF 2", color = #f5af00, linewidth = 1)
+plot(show3 ? ema3 : na, "EMA TF 3", color = #2eff00, linewidth = 1)
+plot(show4 ? ema4 : na, "EMA TF 4", color = #0031ff, linewidth = 1)
+plot(show5 ? ema5 : na, "EMA TF 5", color = #da00ff, linewidth = 1)
+
+// ─────────────────────────────────────────────
+// 2. VWAP
+// ─────────────────────────────────────────────
+showVWAP  = input.bool(true, "Show VWAP", group = "VWAP")
+vwapValue = ta.vwap(hlc3)
+plot(showVWAP ? vwapValue : na, "VWAP", color = color.yellow, linewidth = 2)
+
+// ─────────────────────────────────────────────
+// 3. SIGNALS
+// BUY  = candle closes above VWAP and above the TF 1 EMA (first candle only)
+// SELL = candle closes below VWAP and below the TF 1 EMA (first candle only)
+// ─────────────────────────────────────────────
+g_sig    = "Signals"
+showBuy  = input.bool(true, "Show BUY", group = g_sig)
+showSell = input.bool(true, "Show SELL", group = g_sig)
+
+// Spot forex has no volume, so VWAP can be empty there; then only the EMA is checked.
+aboveVwap = na(vwapValue) or close > vwapValue
+belowVwap = na(vwapValue) or close < vwapValue
+bullZone  = aboveVwap and close > ema1
+bearZone  = belowVwap and close < ema1
+
+buySignal  = showBuy and barstate.isconfirmed and bullZone and not bullZone[1]
+sellSignal = showSell and barstate.isconfirmed and bearZone and not bearZone[1]
+
+plotshape(buySignal, "BUY", shape.labelup, location.belowbar, color.lime, text = "BUY", textcolor = color.black, size = size.small)
+plotshape(sellSignal, "SELL", shape.labeldown, location.abovebar, color.red, text = "SELL", textcolor = color.white, size = size.small)
+
+alertcondition(buySignal, "BUY", "BUY | {{ticker}} | Price: {{close}} | above VWAP and TF 1 EMA")
+alertcondition(sellSignal, "SELL", "SELL | {{ticker}} | Price: {{close}} | below VWAP and TF 1 EMA")

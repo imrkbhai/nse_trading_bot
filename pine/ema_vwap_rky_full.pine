@@ -1,0 +1,262 @@
+//@version=6
+indicator("EMA + VWAP Rejection RKY", shorttitle = "EMA + VWAP Rej by RKY", overlay = true, max_labels_count = 500)
+
+// ─────────────────────────────────────────────
+// 1. HIGHER TIMEFRAME EMA SETTINGS
+// ─────────────────────────────────────────────
+g_EMA = 'Higher Timeframe EMAs'
+hightime1   = input.bool(true, "TF #1", inline = "T1", group = g_EMA)
+EMA1_Length = input.int(20, "Len", minval = 1, inline = "T1", group = g_EMA)
+resMult1    = input.int(1, "x Chart TF", minval = 1, inline = "T1", group = g_EMA)
+
+hightime2   = input.bool(true, "TF #2", inline = "T2", group = g_EMA)
+EMA2_Length = input.int(20, "Len", minval = 1, inline = "T2", group = g_EMA)
+resMult2    = input.int(3, "x Chart TF", minval = 1, inline = "T2", group = g_EMA)
+
+hightime3   = input.bool(true, "TF #3", inline = "T3", group = g_EMA)
+EMA3_Length = input.int(20, "Len", minval = 1, inline = "T3", group = g_EMA)
+resMult3    = input.int(12, "x Chart TF", minval = 1, inline = "T3", group = g_EMA)
+
+hightime4   = input.bool(true, "TF #4", inline = "T4", group = g_EMA)
+EMA4_Length = input.int(20, "Len", minval = 1, inline = "T4", group = g_EMA)
+resMult4    = input.int(48, "x Chart TF", minval = 1, inline = "T4", group = g_EMA)
+
+hightime5   = input.bool(true, "TF #5", inline = "T5", group = g_EMA)
+EMA5_Length = input.int(20, "Len", minval = 1, inline = "T5", group = g_EMA)
+resMult5    = input.int(288, "x Chart TF", minval = 1, inline = "T5", group = g_EMA)
+
+// ─────────────────────────────────────────────
+// 2. EMA CALCULATIONS
+
+EMA1 = ta.ema(close, EMA1_Length)
+EMA2 = ta.ema(close, EMA2_Length)
+EMA3 = ta.ema(close, EMA3_Length)
+EMA4 = ta.ema(close, EMA4_Length)
+EMA5 = ta.ema(close, EMA5_Length)
+
+f_multipleOfRes(_mult) =>
+    float targetResInMin = timeframe.multiplier * _mult * (
+         timeframe.isseconds ? 1.0 / 60.0 :
+         timeframe.isminutes ? 1.0 :
+         timeframe.isdaily ? 1440.0 :
+         timeframe.isweekly ? 10080.0 :
+         timeframe.ismonthly ? 43800.0 : na)
+
+    targetResInMin <= 0.0417 ? "1S" :
+     targetResInMin <= 0.167 ? "5S" :
+     targetResInMin <= 0.376 ? "15S" :
+     targetResInMin <= 0.751 ? "30S" :
+     targetResInMin <= 1440 ? str.tostring(math.round(targetResInMin)) :
+     targetResInMin <= 43800 ?
+         str.tostring(math.round(math.min(targetResInMin / 1440.0, 365))) + "D" :
+         str.tostring(math.round(math.min(targetResInMin / 43800.0, 12))) + "M"
+
+// Previous completed EMA value from each higher timeframe (non-repainting)
+security_1 = request.security(syminfo.tickerid, f_multipleOfRes(resMult1), EMA1[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+security_2 = request.security(syminfo.tickerid, f_multipleOfRes(resMult2), EMA2[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+security_3 = request.security(syminfo.tickerid, f_multipleOfRes(resMult3), EMA3[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+security_4 = request.security(syminfo.tickerid, f_multipleOfRes(resMult4), EMA4[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+security_5 = request.security(syminfo.tickerid, f_multipleOfRes(resMult5), EMA5[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+
+// SMA smooths the stepped HTF values into a continuous line
+sema1 = ta.sma(hightime1 ? security_1 : na, resMult1)
+sema2 = ta.sma(hightime2 ? security_2 : na, resMult2)
+sema3 = ta.sma(hightime3 ? security_3 : na, resMult3)
+sema4 = ta.sma(hightime4 ? security_4 : na, resMult4)
+sema5 = ta.sma(hightime5 ? security_5 : na, resMult5)
+
+// ─────────────────────────────────────────────
+// 3. EMA PLOTS
+// ─────────────────────────────────────────────
+plot(sema1, color = #ff0000, linewidth = 1, title = "EMA 1")
+plot(sema2, color = #f5af00, linewidth = 1, title = "EMA 2")
+plot(sema3, color = #2eff00, linewidth = 1, title = "EMA 3")
+plot(sema4, color = #0031ff, linewidth = 1, title = "EMA 4")
+plot(sema5, color = #da00ff, linewidth = 1, title = "EMA 5")
+
+// ─────────────────────────────────────────────
+// 4. VWAP EMA EARLY REJECTION SETTINGS
+// ─────────────────────────────────────────────
+g_rejTrend = "VWAP EMA Trend Settings"
+vwapSource = input.source(hlc3, "VWAP Source", group = g_rejTrend)
+fastLength = input.int(12, "Fast EMA", minval = 1, group = g_rejTrend)
+slowLength = input.int(20, "Slow EMA", minval = 1, group = g_rejTrend)
+
+g_rejEntry = "Early Rejection Entry Settings"
+atrLength = input.int(14, "ATR Period", minval = 1, group = g_rejEntry)
+bodyMultiplier = input.float(0.25, "Minimum Body / ATR", minval = 0.0, step = 0.05, group = g_rejEntry)
+wickRatio = input.float(1.0, "Minimum Rejection Wick / Body", minval = 0.0, step = 0.1, group = g_rejEntry)
+touchBuffer = input.float(0.10, "EMA Touch Buffer (ATR)", minval = 0.0, step = 0.05, group = g_rejEntry)
+requireCandleDirection = input.bool(true, "Require Bullish/Bearish Candle", group = g_rejEntry)
+requireCloseOutsideZone = input.bool(true, "Require Close Outside EMA Zone", group = g_rejEntry)
+
+g_rejFilter = "Rejection Market Filters"
+useADX = input.bool(true, "Enable ADX Filter", group = g_rejFilter)
+adxLength = input.int(14, "ADX Length", minval = 1, group = g_rejFilter)
+adxMinimum = input.float(18.0, "Minimum ADX", minval = 1.0, step = 0.5, group = g_rejFilter)
+useSlope = input.bool(true, "Enable EMA Slope Filter", group = g_rejFilter)
+slopeLookback = input.int(3, "EMA Slope Lookback", minval = 1, group = g_rejFilter)
+
+g_rejSignal = "Rejection Signal Settings"
+cooldown = input.int(3, "Signal Cooldown", minval = 0, group = g_rejSignal)
+minimumConfidence = input.int(60, "Minimum Confidence", minval = 0, maxval = 100, group = g_rejSignal)
+confirmedSignals = input.bool(true, "Signals Only On Candle Close", group = g_rejSignal)
+
+g_rejVisual = "Rejection Visual Settings"
+showVWAP = input.bool(true, "Show VWAP", group = g_rejVisual)
+showRejectionEMAs = input.bool(true, "Show Rejection EMAs", group = g_rejVisual)
+showRejectionZone = input.bool(true, "Show Rejection EMA Zone", group = g_rejVisual)
+showDashboard = input.bool(true, "Show Rejection Dashboard", group = g_rejVisual)
+showConfidence = input.bool(true, "Show Confidence Labels", group = g_rejVisual)
+
+g_filter = "Signal Filters (Rejection + Cross)"
+useHtfFilter = input.bool(true, "Require HTF EMA Trend", group = g_filter)
+htfMinAligned = input.int(3, "Min HTF EMAs On Trade Side", minval = 1, maxval = 5, group = g_filter, tooltip = "BUY needs price above at least this many of the enabled HTF EMAs; SELL needs price below them.")
+useSession = input.bool(true, "Only Signal Inside Time Window", group = g_filter)
+signalWindow = input.session("0930-1430", "Time Window", group = g_filter, tooltip = "NSE: 0930-1430. Gold (London + NY): 1330-2130.")
+signalTz = input.string("Asia/Kolkata", "Window Time Zone", group = g_filter)
+
+// ─────────────────────────────────────────────
+// 5. VWAP EMA EARLY REJECTION CALCULATIONS
+// ─────────────────────────────────────────────
+vwapValue = ta.vwap(vwapSource)
+emaFast = ta.ema(close, fastLength)
+emaSlow = ta.ema(close, slowLength)
+rejectionAtr = ta.atr(atrLength)
+[diPlus, diMinus, adx] = ta.dmi(adxLength, adxLength)
+
+emaHigh = math.max(emaFast, emaSlow)
+emaLow = math.min(emaFast, emaSlow)
+candleBody = math.abs(close - open)
+candleRange = math.max(high - low, syminfo.mintick)
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+bullishCandle = close > open
+bearishCandle = close < open
+
+bullishTrend = close > vwapValue and emaFast > emaSlow
+bearishTrend = close < vwapValue and emaFast < emaSlow
+bullishSlope = emaFast > emaFast[slopeLookback] and emaSlow > emaSlow[slopeLookback]
+bearishSlope = emaFast < emaFast[slopeLookback] and emaSlow < emaSlow[slopeLookback]
+slopeLongOK = not useSlope or bullishSlope
+slopeShortOK = not useSlope or bearishSlope
+adxOK = not useADX or adx >= adxMinimum
+
+rejectionBuffer = rejectionAtr * touchBuffer
+longTouch = low <= emaHigh + rejectionBuffer and low >= emaLow - rejectionBuffer
+shortTouch = high >= emaLow - rejectionBuffer and high <= emaHigh + rejectionBuffer
+longRejection = lowerWick >= math.max(candleBody * wickRatio, syminfo.mintick)
+shortRejection = upperWick >= math.max(candleBody * wickRatio, syminfo.mintick)
+bodyStrong = candleBody >= rejectionAtr * bodyMultiplier
+longCloseOK = not requireCloseOutsideZone or close > emaHigh
+shortCloseOK = not requireCloseOutsideZone or close < emaLow
+longCandleOK = not requireCandleDirection or bullishCandle
+shortCandleOK = not requireCandleDirection or bearishCandle
+
+f_valid(v) => na(v) ? 0 : 1
+f_above(v) => not na(v) and close > v ? 1 : 0
+f_below(v) => not na(v) and close < v ? 1 : 0
+htfValid = f_valid(sema1) + f_valid(sema2) + f_valid(sema3) + f_valid(sema4) + f_valid(sema5)
+htfUp = f_above(sema1) + f_above(sema2) + f_above(sema3) + f_above(sema4) + f_above(sema5)
+htfDown = f_below(sema1) + f_below(sema2) + f_below(sema3) + f_below(sema4) + f_below(sema5)
+htfNeed = math.min(htfMinAligned, htfValid)
+htfLongOK = not useHtfFilter or htfUp >= htfNeed
+htfShortOK = not useHtfFilter or htfDown >= htfNeed
+
+inWindow = not useSession or not timeframe.isintraday or not na(time(timeframe.period, signalWindow, signalTz))
+
+rawBuy = bullishTrend and slopeLongOK and adxOK and longTouch and longRejection and bodyStrong and longCloseOK and longCandleOK and htfLongOK and inWindow
+rawSell = bearishTrend and slopeShortOK and adxOK and shortTouch and shortRejection and bodyStrong and shortCloseOK and shortCandleOK and htfShortOK and inWindow
+
+bodyScore = rejectionAtr > 0 ? math.min(30.0, candleBody / rejectionAtr * 30.0) : 0.0
+longWickScore = candleBody > 0 ? math.min(25.0, lowerWick / candleBody * 12.5) : 0.0
+shortWickScore = candleBody > 0 ? math.min(25.0, upperWick / candleBody * 12.5) : 0.0
+longTrendScore = (close > vwapValue ? 12.5 : 0.0) + (emaFast > emaSlow ? 12.5 : 0.0)
+shortTrendScore = (close < vwapValue ? 12.5 : 0.0) + (emaFast < emaSlow ? 12.5 : 0.0)
+adxScore = math.min(20.0, adx / 40.0 * 20.0)
+buyConfidence = math.min(100.0, bodyScore + longWickScore + longTrendScore + adxScore)
+sellConfidence = math.min(100.0, bodyScore + shortWickScore + shortTrendScore + adxScore)
+
+var int lastRejectionSignalBar = na
+rejectionCooldownOK = na(lastRejectionSignalBar) or bar_index - lastRejectionSignalBar > cooldown
+rejectionBarConfirmed = not confirmedSignals or barstate.isconfirmed
+buySignal = rawBuy and buyConfidence >= minimumConfidence and rejectionCooldownOK and rejectionBarConfirmed
+sellSignal = rawSell and sellConfidence >= minimumConfidence and rejectionCooldownOK and rejectionBarConfirmed
+buySignal := buySignal and not sellSignal
+sellSignal := sellSignal and not buySignal
+
+if buySignal or sellSignal
+    lastRejectionSignalBar := bar_index
+
+// ─────────────────────────────────────────────
+// 6. VWAP EMA EARLY REJECTION PLOTS & SIGNALS
+// ─────────────────────────────────────────────
+rejectionFastPlot = plot(showRejectionEMAs ? emaFast : na, "Rejection Fast EMA", color = color.aqua, linewidth = 2)
+rejectionSlowPlot = plot(showRejectionEMAs ? emaSlow : na, "Rejection Slow EMA", color = color.fuchsia, linewidth = 2)
+plot(showVWAP ? vwapValue : na, "Rejection VWAP", color = color.yellow, linewidth = 2)
+fill(rejectionFastPlot, rejectionSlowPlot, color = showRejectionZone ? (emaFast > emaSlow ? color.new(color.green, 88) : color.new(color.red, 88)) : na, title = "Rejection EMA Zone")
+
+plotshape(buySignal, title = "VWAP EMA Rejection BUY", style = shape.labelup, location = location.belowbar, color = color.lime, text = "BUY", textcolor = color.black, size = size.small)
+plotshape(sellSignal, title = "VWAP EMA Rejection SELL", style = shape.labeldown, location = location.abovebar, color = color.red, text = "SELL", textcolor = color.white, size = size.small)
+
+if buySignal and showConfidence
+    label.new(bar_index, low, "BUY\n" + str.tostring(math.round(buyConfidence)) + "%", style = label.style_label_up, color = color.green, textcolor = color.white, size = size.small)
+
+if sellSignal and showConfidence
+    label.new(bar_index, high, "SELL\n" + str.tostring(math.round(sellConfidence)) + "%", style = label.style_label_down, color = color.maroon, textcolor = color.white, size = size.small)
+
+var table rejectionDashboard = table.new(position.top_right, 2, 5, border_width = 1)
+
+if barstate.islast and showDashboard
+    rejectionTrendText = bullishTrend ? "BULLISH" : bearishTrend ? "BEARISH" : "NEUTRAL"
+    rejectionTrendColor = bullishTrend ? color.green : bearishTrend ? color.red : color.gray
+    rejectionEmaText = emaFast > emaSlow ? "BULLISH" : emaFast < emaSlow ? "BEARISH" : "NEUTRAL"
+    rejectionVwapText = close > vwapValue ? "ABOVE" : "BELOW"
+    rejectionAdxText = adxOK ? "STRONG" : "WEAK"
+
+    table.cell(rejectionDashboard, 0, 0, "VWAP EMA", bgcolor = color.black, text_color = color.white)
+    table.cell(rejectionDashboard, 1, 0, "STATUS", bgcolor = color.black, text_color = color.white)
+    table.cell(rejectionDashboard, 0, 1, "TREND", text_color = color.white)
+    table.cell(rejectionDashboard, 1, 1, rejectionTrendText, bgcolor = rejectionTrendColor, text_color = color.white)
+    table.cell(rejectionDashboard, 0, 2, "EMA ALIGNMENT", text_color = color.white)
+    table.cell(rejectionDashboard, 1, 2, rejectionEmaText, text_color = emaFast > emaSlow ? color.lime : color.red)
+    table.cell(rejectionDashboard, 0, 3, "VWAP", text_color = color.white)
+    table.cell(rejectionDashboard, 1, 3, rejectionVwapText, text_color = close > vwapValue ? color.lime : color.red)
+    table.cell(rejectionDashboard, 0, 4, "ADX", text_color = color.white)
+    table.cell(rejectionDashboard, 1, 4, rejectionAdxText, text_color = adxOK ? color.lime : color.orange)
+
+alertcondition(buySignal, title = "VWAP EMA Rejection BUY", message = "VWAP EMA Rejection BUY | {{ticker}} | Price: {{close}} | TF: {{interval}}")
+alertcondition(sellSignal, title = "VWAP EMA Rejection SELL", message = "VWAP EMA Rejection SELL | {{ticker}} | Price: {{close}} | TF: {{interval}}")
+
+// ─────────────────────────────────────────────
+// 7. EMA CROSS + VWAP SIGNALS
+// ─────────────────────────────────────────────
+g_cross = "EMA Cross Signals"
+showCross     = input.bool(true, "Show EMA Cross Signals", group = g_cross)
+showCrossEMAs = input.bool(true, "Show Cross EMAs", group = g_cross)
+crossFastLen  = input.int(9, "Fast EMA", minval = 1, group = g_cross)
+crossSlowLen  = input.int(20, "Slow EMA", minval = 1, group = g_cross)
+crossUseADX   = input.bool(true, "Require ADX >= Minimum ADX", group = g_cross)
+crossVwapAtr  = input.float(0.2, "Min Distance From VWAP (ATR)", minval = 0.0, step = 0.05, group = g_cross)
+
+crossFast = ta.ema(close, crossFastLen)
+crossSlow = ta.ema(close, crossSlowLen)
+
+plot(showCrossEMAs ? crossFast : na, "Cross Fast EMA", color = color.orange, linewidth = 2)
+plot(showCrossEMAs ? crossSlow : na, "Cross Slow EMA", color = color.silver, linewidth = 2)
+
+// Spot forex has no volume, so VWAP is undefined there; fall back to price alone.
+crossVwapGap = rejectionAtr * crossVwapAtr
+crossAboveVwap = na(vwapValue) or close > vwapValue + crossVwapGap
+crossBelowVwap = na(vwapValue) or close < vwapValue - crossVwapGap
+crossAdxOK = not crossUseADX or adx >= adxMinimum
+crossUp = ta.crossover(crossFast, crossSlow)
+crossDown = ta.crossunder(crossFast, crossSlow)
+crossBull = showCross and crossUp and crossAboveVwap and crossAdxOK and htfLongOK and inWindow
+crossBear = showCross and crossDown and crossBelowVwap and crossAdxOK and htfShortOK and inWindow
+
+plotshape(crossBull, "Bullish EMA cross", shape.triangleup, location.belowbar, color.green, size = size.small)
+plotshape(crossBear, "Bearish EMA cross", shape.triangledown, location.abovebar, color.red, size = size.small)
+
+alertcondition(crossBull, "Bullish EMA cross", "Fast EMA crossed above slow EMA | {{ticker}} | Price: {{close}} | TF: {{interval}}")
+alertcondition(crossBear, "Bearish EMA cross", "Fast EMA crossed below slow EMA | {{ticker}} | Price: {{close}} | TF: {{interval}}")

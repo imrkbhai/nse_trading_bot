@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charts · Pine Script</title>
+<!-- Pinned, unmodified packages: Vela (Apache-2.0) + Vela-PineTS / PineTS (AGPL-3.0). -->
+<script type="importmap">
+{
+  "imports": {
+    "@luxalgo/vela": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/index.js",
+    "@luxalgo/vela/workspace": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/workspace.js",
+    "@luxalgo/vela/plugin": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/plugin.js",
+    "@luxalgo/vela/providers/binance": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/providers/binance.js",
+    "@luxalgo/vela-pinets": "https://cdn.jsdelivr.net/npm/@luxalgo/vela-pinets@0.3.2/dist/index.js",
+    "pinets": "https://cdn.jsdelivr.net/npm/pinets@0.13.1/dist/pinets.min.browser.es.js",
+    "@zag-js/vanilla": "https://cdn.jsdelivr.net/npm/@zag-js/vanilla@1.47.0/+esm",
+    "@zag-js/dialog": "https://cdn.jsdelivr.net/npm/@zag-js/dialog@1.47.0/+esm",
+    "@zag-js/menu": "https://cdn.jsdelivr.net/npm/@zag-js/menu@1.47.0/+esm",
+    "@zag-js/tooltip": "https://cdn.jsdelivr.net/npm/@zag-js/tooltip@1.47.0/+esm"
+  }
+}
+</script>
+<style>
+  :root { --bg: #151619; --panel: #1a1b20; --bar: #1e1f24; --border: #2a2b30; --text: #d1d4dc; --muted: #8b8e97;
+          --blue: #2962ff; --green: #26a69a; --red: #ef5350; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); color-scheme: dark;
+               font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; }
+  .shell { display: flex; flex-direction: column; height: 100vh; }
+  nav.top { flex: none; height: 40px; display: flex; align-items: center; gap: 18px; padding: 0 12px;
+            background: var(--bar); border-bottom: 1px solid var(--border); font-size: 13px; }
+  nav.top a { color: var(--muted); text-decoration: none; white-space: nowrap; }
+  nav.top a:hover, nav.top a.active { color: #fff; }
+  .brand { font-weight: 700; color: #fff; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .hint { color: #5d606b; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  @media (max-width: 1100px) { nav.top .hint { display: none; } }
+  .btn { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+         padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: #50535e; background: #2a2b30; }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.primary:hover { background: #1e53e5; }
+  .btn.active { border-color: var(--blue); color: #fff; }
+  #chart { flex: 1; min-height: 160px; position: relative; }
+  .boot-error { padding: 40px; color: var(--red); font-size: 14px; }
+  .replay-controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px;
+                     background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12px; }
+  .replay-controls[hidden] { display: none; }
+  .replay-status { flex: 1; min-width: 220px; color: var(--muted); }
+  .replay-readout { color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .replay-speed { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+  .replay-speed select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+                         border-radius: 4px; padding: 3px 6px; font: inherit; }
+  .replay-controls .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .favbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 10px; overflow-x: auto;
+            scrollbar-width: thin; scrollbar-color: #2a2b30 transparent;
+            background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12px; }
+  .favbar .label { color: #f0b90b; white-space: nowrap; }
+  .fav { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 12px;
+         white-space: nowrap; }
+  .fav button { background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; padding: 2px 4px 2px 10px; }
+  .fav .x { color: #5d606b; padding: 2px 8px 2px 2px; }
+  .fav .x:hover { color: var(--red); }
+  .fav:hover { border-color: #50535e; background: #2a2b30; }
+  .fav.active { border-color: var(--blue); background: rgba(41, 98, 255, .18); }
+  .fav.active button:first-child { color: #fff; }
+
+  #pine { flex: none; height: 38vh; min-height: 140px; display: flex; flex-direction: column;
+          background: var(--panel); border-top: 1px solid var(--border); }
+  #pine.closed { display: none; }
+  .resizer { flex: none; height: 5px; cursor: row-resize; background: var(--border); }
+  .resizer:hover { background: var(--blue); }
+  .pine-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px;
+               border-bottom: 1px solid var(--border); font-size: 12px; }
+  .pine-head select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+                      border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 320px; }
+  .name-input { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+                padding: 3px 6px; font: inherit; width: 210px; }
+  .name-input:focus, .pine-head select:focus { outline: none; border-color: var(--blue); }
+  .dirty { color: #f0b90b; font-size: 11px; }
+  .editor { flex: 1; display: flex; min-height: 0; font: 13px/1.55 Consolas, 'Cascadia Code', monospace; }
+  .gutter { flex: none; min-width: 34px; padding: 8px 8px 8px 4px; text-align: right; color: #50535e;
+            background: #17181c; overflow: hidden; white-space: pre; user-select: none; }
+  #code { flex: 1; resize: none; border: 0; outline: 0; margin: 0; padding: 8px 10px; background: var(--panel);
+          color: var(--text); font: inherit; white-space: pre; overflow: auto; tab-size: 4; }
+  #console { flex: none; height: 74px; overflow: auto; padding: 4px 10px; border-top: 1px solid var(--border);
+             font: 12px/1.45 Consolas, monospace; }
+  #console .ok { color: var(--green); } #console .err { color: var(--red); white-space: pre-wrap; }
+  #console .info { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="shell">
+  {% include "_nav.html" %}
+  <nav class="top">
+    <span class="brand">📈 Charts</span>
+    <span class="spacer"></span>
+    <span class="hint">Search e.g. NIFTY · RELIANCE · BANKNIFTY · EURUSD · XAUUSD · XAGUSD · ETHUSDT · PAXGUSDT</span>
+    <button class="btn" id="replayToggle" type="button" title="Choose a historical bar to start replay">Bar Replay</button>
+    <button class="btn" id="togglePine" title="Open the Pine Script editor">{ } Pine Editor</button>
+  </nav>
+
+  <div class="favbar" aria-label="Favourite symbols">
+    <span class="label">★ Favourites</span>
+    <span id="favList" style="display:contents"></span>
+    <button class="btn" id="favAdd" title="Add the current chart's symbol to favourites">☆ Add current</button>
+  </div>
+
+  <div id="replayControls" class="replay-controls" hidden role="group" aria-label="Bar replay controls">
+    <span id="replayStatus" class="replay-status" aria-live="polite"></span>
+    <button class="btn" id="replayPlay" type="button" disabled>Play</button>
+    <button class="btn" id="replayStep" type="button" disabled>Next bar</button>
+    <label class="replay-speed">Speed
+      <select id="replaySpeed" aria-label="Replay speed" disabled>
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="2">2x</option>
+        <option value="5">5x</option>
+      </select>
+    </label>
+    <span id="replayReadout" class="replay-readout"></span>
+    <button class="btn" id="replayPick" type="button">Pick start bar</button>
+    <button class="btn" id="replayExit" type="button" hidden>Exit replay</button>
+  </div>
+
+  <div id="chart"></div>
+
+  <section id="pine" class="closed" aria-label="Pine Editor">
+    <div class="resizer" id="resizer" title="Drag to resize"></div>
+    <div class="pine-head">
+      <strong>Pine Editor</strong>
+      <select id="scriptSel" aria-label="Open script"></select>
+      <input id="scriptName" class="name-input" placeholder="file name (default: indicator title)"
+             aria-label="Script file name" spellcheck="false" autocomplete="off">
+      <button class="btn" id="btnNew">New</button>
+      <button class="btn primary" id="btnAdd" title="Ctrl+Enter">Add to chart</button>
+      <button class="btn" id="btnSave" title="Ctrl+S">Save</button>
+      <button class="btn" id="btnSaveAs">Save as…</button>
+      <button class="btn" id="btnDelete">Delete</button>
+      <span class="dirty" id="dirty"></span>
+      <span class="spacer"></span>
+      <a class="hint" href="https://www.tradingview.com/pine-script-reference/v6/" target="_blank" rel="noopener">Pine v6 reference ↗</a>
+      <button class="btn" id="btnClose" title="Close editor">✕</button>
+    </div>
+    <div class="editor">
+      <div class="gutter" id="gutter">1</div>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Pine Script source"></textarea>
+    </div>
+    <div id="console"></div>
+  </section>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let ws = null;
+
+// ── Console ─────────────────────────────────────────────────────────────
+function logLine(msg, kind = 'info') {
+  const row = document.createElement('div');
+  row.className = kind;
+  row.textContent = `[${new Date().toLocaleTimeString('en-IN')}] ${msg}`;
+  $('console').prepend(row);
+  while ($('console').children.length > 60) $('console').lastChild.remove();
+}
+
+// ── Data providers (served by this Flask app) ───────────────────────────
+let lastNotice = 0;
+function notify(message) {
+  if (Date.now() - lastNotice < 20000) return;   // one notice per burst of failures
+  lastNotice = Date.now();
+  if (ws) ws.toast(message, 'error'); else logLine(message, 'err');
+}
+
+async function api(path, params = {}) {
+  const url = new URL(path, location.origin);
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) url.searchParams.set(k, v);
+  const res = await fetch(url);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error((body && body.error) || `${res.status} ${res.statusText}`);
+    notify(err.message);
+    throw err;
+  }
+  return body;
+}
+
+class ServerProvider {
+  constructor(name) { this.name = name; }
+  listSymbols() { return api('/api/chart/symbols', { provider: this.name }); }
+  getSymbolInfo(ticker) { return api('/api/chart/symbolinfo', { provider: this.name, ticker }); }
+  getBars(ticker, timeframe, range = {}) {
+    return api('/api/chart/bars', { provider: this.name, ticker, tf: timeframe,
+                                    from: range.from, to: range.to, limit: range.limit });
+  }
+  getCalendar(ticker, range) {
+    return api('/api/chart/calendar', { provider: this.name, ticker, from: range.from, to: range.to });
+  }
+}
+
+class YahooProvider extends ServerProvider {
+  subscribe(ticker, timeframe, onBar) {
+    let stopped = false;
+    let timer = null;
+    const poll = async () => {
+      try {
+        const bars = await this.getBars(ticker, timeframe, { limit: 2 });
+        if (!stopped) bars.forEach(onBar);
+      } catch { /* notify() already reported it */ }
+      if (!stopped) timer = setTimeout(poll, 10000);
+    };
+    timer = setTimeout(poll, 10000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }
+}
+
+// ── Boot the chart workspace ────────────────────────────────────────────
+let VelaWorkspace, BinanceProvider, PineEngine;
+try {
+  [{ VelaWorkspace }, { BinanceProvider }, { PineEngine }] = await Promise.all([
+    import('@luxalgo/vela/workspace'),
+    import('@luxalgo/vela/providers/binance'),
+    import('@luxalgo/vela-pinets'),
+  ]);
+} catch (err) {
+  $('chart').innerHTML = `<div class="boot-error">Could not load the charting library from cdn.jsdelivr.net: ${esc(err.message)}</div>`;
+  throw err;
+}
+
+// The status line estimates decimals from price magnitude, so use the symbol's tick size
+// in a single-chart layout. Formatters don't say
+// which chart a value belongs to, so multi-chart grids keep the built-in format.
+let symbolDecimals = null;
+const tickDecimals = (tick) => {
+  for (let d = 0; d <= 8; d += 1) if (Math.abs(Number(tick.toFixed(d)) - tick) <= tick * 1e-6) return d;
+  return 8;
+};
+const PRECISE_SURFACES = new Set(['statusLine', 'dataWindow']);
+const formatters = {
+  price(value, ctx) {
+    const single = ws && ws.cells().length === 1;
+    if (!single || symbolDecimals == null || !PRECISE_SURFACES.has(ctx.surface) || ctx.mode !== 'price'
+        || symbolDecimals <= ctx.decimals || !Number.isFinite(value)) return ctx.fallback();
+    return value.toLocaleString(ctx.locale, { minimumFractionDigits: symbolDecimals,
+                                              maximumFractionDigits: symbolDecimals, useGrouping: ctx.grouping });
+  },
+};
+const defaultOverlay = () => ({
+  name: 'VWAP + EMA 20',
+  script: `//@version=6
+indicator("VWAP + EMA 20", overlay=true)
+plot(ta.vwap(hlc3), "VWAP", color.yellow, 2)
+plot(ta.ema(close, 20), "EMA 20", color.fuchsia, 2)
+`,
+  language: 'pine',
+  enabled: true,
+  category: 'Default',
+});
+async function refreshPrecision() {
+  try {
+    const info = await ws.chart.data.symbolInfo(ws.chart.market.symbol);
+    symbolDecimals = info && info.mintick > 0 ? tickDecimals(info.mintick) : null;
+  } catch { symbolDecimals = null; }
+}
+ws = new VelaWorkspace('#chart', {
+  layout: '1',
+  symbol: 'NSE:NIFTY',
+  timeframe: '5',
+  theme: 'dark',
+  timezone: 'Asia/Kolkata',
+  live: true,
+  persist: 'nse-bot-charts',
+  providers: {
+    fyers: () => new ServerProvider('fyers'),
+    fx: () => new YahooProvider('fx'),
+    binance: () => new BinanceProvider(),
+  },
+  engines: { pine: () => new PineEngine() },
+  indicators: async () => {
+    const response = await fetch('/api/pine/manifest');
+    if (!response.ok) throw new Error(`Could not load saved indicators (${response.status})`);
+    return [defaultOverlay(), ...await response.json()];
+  },
+  formatters,
+});
+window.ws = ws;
+
+const watchCell = (cell) => { if (cell && cell.chart) cell.chart.on('market:changed', refreshPrecision); };
+ws.cells().forEach(watchCell);
+ws.on('cell:created', (e) => watchCell(ws.cell(typeof e === 'string' ? e : (e && (e.id || e.cellId)))));
+ws.on('cell:active', refreshPrecision);
+refreshPrecision();
+
+const params = new URLSearchParams(location.search);
+if (params.get('symbol') || params.get('tf')) {
+  const next = {};
+  if (params.get('symbol')) next.symbol = params.get('symbol');
+  if (params.get('tf')) next.timeframe = params.get('tf');
+  ws.chart.setMarket(next);
+  // The saved layout restores asynchronously and would otherwise override the link's market.
+  const until = Date.now() + 15000;
+  const reapply = setInterval(() => {
+    const done = ws.booted && ws.manifestSettled;
+    if (done || Date.now() > until) {
+      clearInterval(reapply);
+      const m = ws.chart.market;
+      if ((next.symbol && m.symbol !== next.symbol) || (next.timeframe && m.timeframe !== next.timeframe)) ws.chart.setMarket(next);
+    }
+  }, 200);
+}
+
+// ── Favourites bar ──────────────────────────────────────────────────────────────────────
+const FAV_KEY = 'nse-bot-chart-favourites';
+const DEFAULT_FAVS = [
+  { symbol: 'FX:XAUUSD', label: 'XAUUSD' }, { symbol: 'FX:XAGUSD', label: 'XAGUSD' },
+  { symbol: 'BINANCE:BTCUSDT', label: 'BTC' }, { symbol: 'BINANCE:ETHUSDT', label: 'ETH' },
+  { symbol: 'NSE:NIFTY', label: 'NIFTY 50' }, { symbol: 'NSE:BANKNIFTY', label: 'BANK NIFTY' },
+  { symbol: 'NSE:FINNIFTY', label: 'FIN NIFTY' }, { symbol: 'BSE:SENSEX', label: 'SENSEX' },
+];
+let favs;
+try { favs = JSON.parse(localStorage.getItem(FAV_KEY)); } catch { favs = null; }
+if (!Array.isArray(favs)) favs = DEFAULT_FAVS;
+
+const bareTicker = (s) => String(s || '').split(':').pop().toUpperCase();
+const sameSymbol = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase();
+
+function renderFavs() {
+  const cur = ws.chart.market.symbol;
+  $('favList').innerHTML = favs.map((f, i) =>
+    `<span class="fav ${sameSymbol(f.symbol, cur) ? 'active' : ''}">` +
+    `<button data-open="${i}" title="${esc(f.symbol)}">${esc(f.label)}</button>` +
+    `<button class="x" data-del="${i}" title="Remove from favourites">×</button></span>`).join('');
+  const isFav = favs.some((f) => sameSymbol(f.symbol, cur));
+  $('favAdd').textContent = isFav ? '★ In favourites' : '☆ Add current';
+  $('favAdd').disabled = isFav;
+}
+async function watchlistRequest(method = 'GET', payload = null) {
+  const res = await fetch('/api/watchlist', {
+    method,
+    headers: payload ? { 'Content-Type': 'application/json' } : {},
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((body && body.error) || `${res.status} ${res.statusText}`);
+  return body;
+}
+async function loadSharedFavs() {
+  try {
+    let items = await watchlistRequest();
+    const migrationKey = 'nse-bot-chart-favourites-migrated-v1';
+    if (!items.length && localStorage.getItem(migrationKey) !== '1' && favs.length) {
+      for (const item of favs) await watchlistRequest('POST', item);
+      items = await watchlistRequest();
+    }
+    localStorage.setItem(migrationKey, '1');
+    favs = items.map(({ symbol, label }) => ({ symbol, label }));
+    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
+    renderFavs();
+  } catch (e) {
+    console.warn('Shared watchlist could not be loaded:', e);
+  }
+}
+async function refreshSharedFavs() {
+  try {
+    const items = await watchlistRequest();
+    favs = items.map(({ symbol, label }) => ({ symbol, label }));
+    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
+    renderFavs();
+  } catch (e) {
+    if (ws) ws.toast(`Watchlist: ${e.message}`, 'error');
+  }
+}
+
+$('favList').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open]');
+  const del = e.target.closest('[data-del]');
+  if (open) ws.chart.setMarket({ symbol: favs[+open.dataset.open].symbol });
+  if (del) watchlistRequest('DELETE', { symbol: favs[+del.dataset.del].symbol }).then(refreshSharedFavs)
+    .catch((err) => { if (ws) ws.toast(`Watchlist: ${err.message}`, 'error'); });
+});
+$('favAdd').addEventListener('click', async () => {
+  const sym = ws.chart.market.symbol;
+  if (!sym || favs.some((f) => sameSymbol(f.symbol, sym))) return;
+  try {
+    await watchlistRequest('POST', { symbol: sym, label: bareTicker(sym) });
+    await refreshSharedFavs();
+  } catch (e) { if (ws) ws.toast(`Watchlist: ${e.message}`, 'error'); }
+});
+const watchFavCell = (cell) => { if (cell && cell.chart) cell.chart.on('market:changed', renderFavs); };
+ws.cells().forEach(watchFavCell);
+ws.on('cell:created', (e) => watchFavCell(ws.cell(typeof e === 'string' ? e : (e && (e.id || e.cellId)))));
+ws.on('cell:active', renderFavs);
+renderFavs();
+loadSharedFavs();
+
+// ── Bar replay ─────────────────────────────────────────────────────────
+const replay = ws.replay;
+let replaySelection = null;
+let replayBusy = false;
+const replayInterval = () => Math.round(1000 / Number($('replaySpeed').value));
+
+function replayTimestamp(time) {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(time));
+}
+
+function renderReplayControls() {
+  const state = replay.state;
+  const active = Boolean(state && state.active);
+  const picking = replaySelection !== null;
+  $('replayControls').hidden = !active && !picking;
+  $('replayToggle').textContent = picking ? 'Cancel replay' : active ? 'Exit replay' : 'Bar Replay';
+  $('replayToggle').classList.toggle('active', active || picking);
+  $('replayStatus').textContent = picking
+    ? 'Click a historical bar to set the replay start. Press Esc to cancel.'
+    : active ? (state.playing ? 'Replay playing' : 'Replay paused') : '';
+  $('replayPlay').disabled = !active || picking;
+  $('replayPlay').textContent = state && state.playing ? 'Pause' : 'Play';
+  $('replayStep').disabled = !active || picking || state.playing || state.remaining <= 0;
+  $('replaySpeed').disabled = !active || picking;
+  $('replayReadout').textContent = active
+    ? `${replayTimestamp(state.cursorTime)} IST · ${state.remaining} bars left`
+    : '';
+  $('replayPick').hidden = !active && !picking;
+  $('replayPick').textContent = picking ? 'Cancel selection' : 'Pick start bar';
+  $('replayExit').hidden = !active;
+}
+
+function cancelReplaySelection() {
+  if (!replaySelection) return;
+  const selection = replaySelection;
+  replaySelection = null;
+  if (selection.offClick) selection.offClick();
+  window.removeEventListener('keydown', selection.onKeyDown);
+  selection.chart.renderer.set({ crosshairOverride: null, drawingsInteractive: true });
+  renderReplayControls();
+}
+
+async function chooseReplayStart(time, selection) {
+  if (replaySelection !== selection || replayBusy) return;
+  const bounds = replay.bounds;
+  if (!bounds || time >= bounds.last) {
+    $('replayStatus').textContent = 'Choose a bar earlier than the latest loaded bar.';
+    return;
+  }
+  cancelReplaySelection();
+  replayBusy = true;
+  try {
+    await replay.start({ from: time, cell: selection.cellId });
+  } catch (err) {
+    notify(`Could not start bar replay: ${err.message}`);
+  } finally {
+    replayBusy = false;
+    renderReplayControls();
+  }
+}
+
+async function beginReplaySelection() {
+  if (replayBusy || replaySelection) return;
+  try {
+    await ws.chart.ready();
+    const bounds = replay.bounds;
+    if (!bounds) {
+      notify('Replay is unavailable until chart history has loaded.');
+      return;
+    }
+    const chart = ws.chart;
+    const cell = ws.cells().find((candidate) => candidate.chart === chart);
+    if (!chart.renderer || !cell) {
+      notify('Could not select the active chart for replay.');
+      return;
+    }
+    if (replay.state.active) replay.pause();
+    const selection = { chart, cellId: cell.id, offClick: null, onKeyDown: null };
+    replaySelection = selection;
+    selection.onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelReplaySelection();
+      }
+    };
+    chart.renderer.set({
+      crosshairOverride: { horizontal: false, shadeRight: { color: 'rgba(41, 98, 255, 0.28)' } },
+      drawingsInteractive: false,
+    });
+    selection.offClick = chart.renderer.onClick(({ time }) => {
+      if (time != null) void chooseReplayStart(time, selection);
+    });
+    window.addEventListener('keydown', selection.onKeyDown);
+    renderReplayControls();
+  } catch (err) {
+    notify(`Could not start replay selection: ${err.message}`);
+  }
+}
+
+async function exitReplay() {
+  if (replaySelection) cancelReplaySelection();
+  try {
+    await replay.stop();
+  } catch (err) {
+    notify(`Could not exit bar replay: ${err.message}`);
+  } finally {
+    renderReplayControls();
+  }
+}
+
+$('replayToggle').addEventListener('click', () => {
+  if (replaySelection) cancelReplaySelection();
+  else if (replay.state.active) void exitReplay();
+  else void beginReplaySelection();
+});
+$('replayPlay').addEventListener('click', () => {
+  try {
+    if (replay.state.playing) replay.pause();
+    else replay.play(replayInterval());
+    renderReplayControls();
+  } catch (err) {
+    notify(`Could not control bar replay: ${err.message}`);
+  }
+});
+$('replayStep').addEventListener('click', async () => {
+  try {
+    await replay.step();
+    renderReplayControls();
+  } catch (err) {
+    notify(`Could not advance bar replay: ${err.message}`);
+  }
+});
+$('replaySpeed').addEventListener('change', () => {
+  if (replay.state.playing) replay.play(replayInterval());
+});
+$('replayPick').addEventListener('click', () => {
+  if (replaySelection) cancelReplaySelection();
+  else void beginReplaySelection();
+});
+$('replayExit').addEventListener('click', () => void exitReplay());
+replay.on('replay:step', renderReplayControls);
+replay.on('replay:end', renderReplayControls);
+renderReplayControls();
+
+// ── Pine Editor ─────────────────────────────────────────────────────────
+const code = $('code');
+const DRAFT_KEY = 'nse-bot-pine-draft';
+const PANEL_KEY = 'nse-bot-pine-panel';
+const TEMPLATE = `//@version=6
+indicator("My Indicator", overlay=true)
+
+length = input.int(20, "Length", minval=1)
+src    = input.source(close, "Source")
+
+plot(ta.ema(src, length), "EMA", color.orange, 2)
+`;
+
+let current = { id: null, saved: '' };   // the saved script open in the editor
+let manifest = [];
+
+const titleOf = (src) => (/^\s*(?:indicator|strategy)\s*\(\s*(?:title\s*=\s*)?(["'])(.+?)\1/m.exec(src) || [])[2];
+
+function renderGutter() {
+  const lines = code.value.split('\n').length;
+  $('gutter').textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
+  $('gutter').scrollTop = code.scrollTop;
+}
+const isDirty = () => code.value !== current.saved;
+function updateDirty() {
+  $('dirty').textContent = isDirty() ? (current.id ? '● unsaved changes' : '● not saved') : '';
+}
+function persistDraft() {
+  localStorage.setItem(DRAFT_KEY, JSON.stringify({ id: current.id, saved: current.saved, source: code.value }));
+}
+function setEditor(id, saved, source = saved) {
+  current = { id, saved };
+  code.value = source;
+  $('scriptName').value = id || '';
+  renderGutter(); updateDirty(); persistDraft();
+}
+
+async function refreshList() {
+  const list = await (await fetch('/api/pine/scripts')).json();
+  $('scriptSel').innerHTML = '<option value="">— Unsaved script —</option>' +
+    list.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}  ·  ${esc(s.id)}.pine</option>`).join('');
+  $('scriptSel').value = current.id || '';
+  return list;
+}
+
+// Push the latest saved scripts into every chart's Indicators picker (no reload needed).
+async function refreshManifest() {
+  manifest = await (await fetch('/api/pine/manifest')).json();
+  const resolved = [defaultOverlay(), ...manifest.map(({ name, script, language, category }) =>
+    ({ name, script, language, category, enabled: false }))];
+  for (const cell of ws.cells()) cell.setManifest(resolved, false);
+}
+
+async function openScript(id) {
+  if (isDirty() && !confirm('Discard unsaved changes in the editor?')) { $('scriptSel').value = current.id || ''; return; }
+  if (!id) { setEditor(null, TEMPLATE); $('scriptSel').value = ''; return; }
+  const res = await fetch(`/api/pine/scripts/${encodeURIComponent(id)}`);
+  if (!res.ok) { logLine(`Could not open ${id}.pine (${res.status})`, 'err'); return; }
+  const src = await res.text();
+  setEditor(id, src);
+  $('scriptSel').value = id;
+  logLine(`Opened ${id}.pine`);
+}
+
+async function save({ asNew = false, quiet = false } = {}) {
+  let id = asNew ? null : current.id;
+  if (!id) {
+    // Name from the header field, else the script's indicator()/strategy() title.
+    const name = ($('scriptName').value || titleOf(code.value) || '').trim();
+    if (!name) { logLine('Enter a file name for the script first.', 'err'); $('scriptName').focus(); return null; }
+    const slug = await (await fetch(`/api/pine/slug?name=${encodeURIComponent(name)}`)).json();
+    if (slug.error) { logLine(slug.error, 'err'); return null; }
+    id = slug.id;
+    const exists = [...$('scriptSel').options].some((o) => o.value === id);
+    if (exists && id !== current.id && !confirm(`${id}.pine already exists. Overwrite it?`)) return null;
+  }
+  const res = await fetch(`/api/pine/scripts/${encodeURIComponent(id)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: code.value }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { logLine(`Save failed: ${body.error || res.statusText}`, 'err'); return null; }
+  current = { id, saved: code.value };
+  $('scriptName').value = id;
+  updateDirty(); persistDraft();
+  await refreshList();
+  await refreshManifest();
+  if (!quiet) logLine(`Saved ${id}.pine — also listed under Indicators → My scripts`, 'ok');
+  return id;
+}
+
+async function addToChart() {
+  const source = code.value;
+  const cell = ws.active;
+  logLine('Compiling…');
+  // Run once for structured compile/runtime errors; the shell then adds the saved
+  // script itself so it is restored after a reload, like any picker indicator.
+  const run = await cell.chart.runIndicator(source);
+  if (!run.ok) { logLine(`Error: ${run.error && run.error.message || run.error}`, 'err'); return; }
+  run.handle.remove();
+
+  const id = await save({ quiet: true });
+  if (!id) { logLine('Not added: save the script first so it stays on the chart.', 'info'); return; }
+  const entry = manifest.find((m) => m.id === id);
+  if (!entry) { logLine('Saved, but the script is missing from the indicator list.', 'err'); return; }
+
+  const live = cell.instances.filter((i) => i.entry.name === entry.name && i.handle);
+  if (live.length) {
+    for (const inst of live) {
+      const res = await inst.handle.updateCode(source);
+      if (!res.ok) { logLine(`Update failed: ${res.error && res.error.message}`, 'err'); return; }
+    }
+    logLine(`Updated "${entry.name}" on ${cell.chart.market.symbol}`, 'ok');
+  } else {
+    cell.addManifestInstance({ name: entry.name, script: source, language: 'pine', enabled: false, category: entry.category },
+                             { record: true });
+    logLine(`Added "${entry.name}" to ${cell.chart.market.symbol}`, 'ok');
+  }
+}
+
+async function deleteScript() {
+  if (!current.id) { setEditor(null, TEMPLATE); return; }
+  if (!confirm(`Delete ${current.id}.pine? Charts using it lose it on the next reload.`)) return;
+  const res = await fetch(`/api/pine/scripts/${encodeURIComponent(current.id)}`, { method: 'DELETE' });
+  if (!res.ok) { const b = await res.json().catch(() => ({})); logLine(`Delete failed: ${b.error || res.statusText}`, 'err'); return; }
+  logLine(`Deleted ${current.id}.pine`, 'ok');
+  setEditor(null, TEMPLATE);
+  await refreshList();
+  await refreshManifest();
+}
+
+code.addEventListener('input', () => { renderGutter(); updateDirty(); persistDraft(); });
+code.addEventListener('scroll', () => { $('gutter').scrollTop = code.scrollTop; });
+
+function editorKeydown(e) {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === 'Enter') { e.preventDefault(); addToChart(); }
+  else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  else if (e.target === code && e.key === 'Tab' && !mod) {
+    e.preventDefault();
+    code.setRangeText('    ', code.selectionStart, code.selectionEnd, 'end');
+    code.dispatchEvent(new Event('input'));
+  } else if (e.target === $('scriptName') && e.key === 'Enter') {
+    e.preventDefault();
+    save({ asNew: !current.id || $('scriptName').value.trim() !== current.id });
+  }
+}
+// The chart is keyboard-first: document-level capture handlers turn letters into symbol
+// search. Window-level capture runs before them, so keys typed in the Pine Editor are
+// handled here and never reach the chart (typing itself is untouched: no preventDefault).
+window.addEventListener('keydown', (e) => {
+  if (!(e.target instanceof Element) || !e.target.closest('#pine')) return;
+  e.stopImmediatePropagation();
+  editorKeydown(e);
+}, true);
+for (const type of ['keyup', 'keypress']) {
+  window.addEventListener(type, (e) => {
+    if (e.target instanceof Element && e.target.closest('#pine')) e.stopImmediatePropagation();
+  }, true);
+}
+
+$('scriptSel').addEventListener('change', (e) => openScript(e.target.value));
+$('btnNew').onclick = () => openScript('');
+$('btnAdd').onclick = addToChart;
+$('btnSave').onclick = () => save();
+$('btnSaveAs').onclick = () => save({ asNew: true });
+$('btnDelete').onclick = deleteScript;
+
+function setPanel(open) {
+  $('pine').classList.toggle('closed', !open);
+  $('togglePine').classList.toggle('active', open);
+  const state = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}');
+  localStorage.setItem(PANEL_KEY, JSON.stringify({ ...state, open }));
+  if (open) code.focus();
+}
+$('togglePine').onclick = () => setPanel($('pine').classList.contains('closed'));
+$('btnClose').onclick = () => setPanel(false);
+
+$('resizer').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  const startY = e.clientY;
+  const startH = $('pine').getBoundingClientRect().height;
+  const move = (ev) => {
+    const h = Math.min(window.innerHeight - 160, Math.max(140, startH + startY - ev.clientY));
+    $('pine').style.height = `${h}px`;
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    const state = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}');
+    localStorage.setItem(PANEL_KEY, JSON.stringify({ ...state, height: $('pine').style.height }));
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+});
+
+// Restore the editor: last draft (unsaved edits survive reloads) and panel layout.
+(async () => {
+  const panel = JSON.parse(localStorage.getItem(PANEL_KEY) || '{}');
+  if (panel.height) $('pine').style.height = panel.height;
+  const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+  if (draft && typeof draft.source === 'string') setEditor(draft.id || null, draft.saved ?? TEMPLATE, draft.source);
+  else setEditor(null, TEMPLATE);
+  await refreshList();
+  manifest = await (await fetch('/api/pine/manifest')).json();
+  if (panel.open) setPanel(true);
+  logLine('Write Pine Script v5/v6, then Ctrl+Enter to add it to the active chart. Ctrl+S saves.');
+})();
+</script>
+</body>
+</html>

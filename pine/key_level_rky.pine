@@ -1,0 +1,254 @@
+//@version=6
+indicator('Key Level RKY', shorttitle = 'Key Level RKY', overlay = true, max_lines_count = 150, max_labels_count = 150)
+
+// ═══════════════════════════════════════ Inputs ═══════════════════════════════════════
+g_GEN = 'General'
+displayStyle   = input.string('Standard', 'Display Style', options = ['Standard', 'Right Anchored'], group = g_GEN,
+                              tooltip = 'Standard: each line starts where the level was formed.\nRight Anchored: short lines drawn in the empty space right of price.')
+distanceRight  = input.int(30, 'Label Distance (bars)', minval = 5, maxval = 500, group = g_GEN)
+raDistance     = input.int(250, 'Anchor Distance (bars)', minval = 5, maxval = 500, group = g_GEN, tooltip = 'Only used in Right Anchored mode.')
+mergeLevels    = input.bool(true, 'Merge Overlapping Labels', group = g_GEN)
+mergeTicks     = input.int(2, 'Merge Tolerance (ticks)', minval = 0, group = g_GEN, tooltip = 'Levels closer than this are shown with one combined label, e.g. "PDH / PWH".')
+shortText      = input.bool(true, 'Short Labels (PDH, PWL ...)', group = g_GEN)
+showPrice      = input.bool(false, 'Show Price in Labels', group = g_GEN)
+textSizeIn     = input.string('Normal', 'Text Size', options = ['Small', 'Normal', 'Large'], group = g_GEN)
+lineWidth      = input.int(1, 'Line Width', minval = 1, maxval = 4, group = g_GEN)
+lineStyleIn    = input.string('Solid', 'Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = g_GEN)
+useGlobalColor = input.bool(false, 'Single Color for All Levels', inline = 'GC', group = g_GEN)
+globalColor    = input.color(color.white, '', inline = 'GC', group = g_GEN)
+alertsOn       = input.bool(false, 'Alert When Price Crosses a Level', group = g_GEN,
+                            tooltip = 'Create an alert on this indicator and choose "Any alert() function call". Fires once per bar close.')
+
+g_4H = '4H'
+show4hOpen  = input.bool(false, 'Open',     inline = '4H', group = g_4H)
+show4hRange = input.bool(false, 'Prev H/L', inline = '4H', group = g_4H)
+show4hMid   = input.bool(false, 'Prev Mid', inline = '4H', group = g_4H)
+color4h     = input.color(color.orange, '', inline = '4H', group = g_4H)
+
+g_D = 'Daily'
+showDOpen  = input.bool(false, 'Open',       inline = 'D', group = g_D)
+showDRange = input.bool(true,  'Prev H/L',   inline = 'D', group = g_D)
+showDMid   = input.bool(false, 'Prev Mid',   inline = 'D', group = g_D)
+showDClose = input.bool(false, 'Prev Close', inline = 'D', group = g_D)
+colorD     = input.color(#08bcd4, '', inline = 'D', group = g_D)
+
+g_FD = 'First Day of Week Range'
+showFdRange = input.bool(false, 'Range', inline = 'FD', group = g_FD, tooltip = 'High/Low of the first trading day of the week (usually Monday; works on holiday weeks too).')
+showFdMid   = input.bool(false, 'Mid',   inline = 'FD', group = g_FD)
+colorFd     = input.color(color.white, '', inline = 'FD', group = g_FD)
+
+g_W = 'Weekly'
+showWOpen  = input.bool(false, 'Open',     inline = 'W', group = g_W)
+showWRange = input.bool(true,  'Prev H/L', inline = 'W', group = g_W)
+showWMid   = input.bool(true,  'Prev Mid', inline = 'W', group = g_W)
+colorW     = input.color(#fffcbc, '', inline = 'W', group = g_W)
+
+g_M = 'Monthly'
+showMOpen  = input.bool(false, 'Open',     inline = 'M', group = g_M)
+showMRange = input.bool(true,  'Prev H/L', inline = 'M', group = g_M)
+showMMid   = input.bool(true,  'Prev Mid', inline = 'M', group = g_M)
+colorM     = input.color(#08d48c, '', inline = 'M', group = g_M)
+
+g_OPEN = 'Session Open Lines'
+sessTz     = input.string('America/New_York', 'Timezone', group = g_OPEN, tooltip = 'Timezone of the times below. New York time is standard for Forex/Gold.')
+maxDays    = input.int(1, 'Days to Keep', minval = 1, maxval = 20, group = g_OPEN)
+labelOffset = input.int(5, 'Label Offset (bars)', minval = 1, group = g_OPEN)
+hzStyleIn  = input.string('Dotted', 'Style', options = ['Solid', 'Dotted', 'Dashed'], inline = 'H0', group = g_OPEN)
+hzWidth    = input.int(2, '', minval = 1, maxval = 4, inline = 'H0', group = g_OPEN)
+hzTextColor = input.color(color.white, 'Text', inline = 'H0', group = g_OPEN)
+
+use_h1   = input.bool(true, '', inline = 'H1', group = g_OPEN)
+h1_text  = input.string('TDO(00:00)', '', inline = 'H1', group = g_OPEN)
+h1       = input.session('0000-0001', '', inline = 'H1', group = g_OPEN)
+h1_color = input.color(color.yellow, '', inline = 'H1', group = g_OPEN)
+
+use_h2   = input.bool(true, '', inline = 'H2', group = g_OPEN)
+h2_text  = input.string('NYO(09:30)', '', inline = 'H2', group = g_OPEN)
+h2       = input.session('0930-0931', '', inline = 'H2', group = g_OPEN)
+h2_color = input.color(color.red, '', inline = 'H2', group = g_OPEN)
+
+use_h3   = input.bool(false, '', inline = 'H3', group = g_OPEN)
+h3_text  = input.string('NYP(08:30)', '', inline = 'H3', group = g_OPEN)
+h3       = input.session('0830-0831', '', inline = 'H3', group = g_OPEN)
+h3_color = input.color(color.green, '', inline = 'H3', group = g_OPEN)
+
+// ═══════════════════════════════════════ Helpers ═══════════════════════════════════════
+lineStyleOf(string s) =>
+    s == 'Dashed' ? line.style_dashed : s == 'Dotted' ? line.style_dotted : line.style_solid
+
+textSizeOf(string s) =>
+    s == 'Small' ? size.small : s == 'Large' ? size.large : size.normal
+
+pick(color c) =>
+    useGlobalColor ? globalColor : c
+
+txtOf(string shortName, string longName) =>
+    shortText ? shortName : longName
+
+// Bar-duration based offset: unaffected by overnight/weekend gaps between the last two bars
+rightTime(int bars) =>
+    time + timeframe.in_seconds() * 1000 * bars
+
+// ═══════════════════════════════════════ Data ═══════════════════════════════════════
+// lookahead_on + [1] = previous completed period (non-repainting); lookahead_on + current open is known at period start
+[h4_t, h4_o]               = request.security(syminfo.tickerid, '240', [time, open], lookahead = barmerge.lookahead_on)
+[ph4_t, ph4_h, ph4_l]      = request.security(syminfo.tickerid, '240', [time[1], high[1], low[1]], lookahead = barmerge.lookahead_on)
+[d_t, d_o]                 = request.security(syminfo.tickerid, 'D', [time, open], lookahead = barmerge.lookahead_on)
+[pd_t, pd_h, pd_l, pd_c]   = request.security(syminfo.tickerid, 'D', [time[1], high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+[w_t, w_o]                 = request.security(syminfo.tickerid, 'W', [time, open], lookahead = barmerge.lookahead_on)
+[pw_t, pw_h, pw_l]         = request.security(syminfo.tickerid, 'W', [time[1], high[1], low[1]], lookahead = barmerge.lookahead_on)
+[m_t, m_o]                 = request.security(syminfo.tickerid, 'M', [time, open], lookahead = barmerge.lookahead_on)
+[pm_t, pm_h, pm_l]         = request.security(syminfo.tickerid, 'M', [time[1], high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+// First trading day of the week: built from chart bars so it updates live and never peeks ahead
+var float fd_h   = na
+var float fd_l   = na
+var int   fd_t   = na
+var int   fd_day = na
+if timeframe.change('W')
+    fd_day := d_t
+    fd_t   := time
+    fd_h   := high
+    fd_l   := low
+else if d_t == fd_day
+    fd_h := math.max(fd_h, high)
+    fd_l := math.min(fd_l, low)
+
+// Hide levels that make no sense on the current chart timeframe
+tfSec   = timeframe.in_seconds()
+ok4h    = tfSec < 14400
+okDaily = timeframe.isintraday
+okWeek  = not timeframe.isweekly and not timeframe.ismonthly
+okMonth = not timeframe.ismonthly
+
+// ═══════════════════════════════════════ Key Levels ═══════════════════════════════════════
+type Level
+    float  price
+    int    startTime
+    string txt
+    color  col
+
+addLevel(array<Level> arr, bool show, float price, int startTime, string txt, color col) =>
+    if show and not na(price)
+        arr.push(Level.new(price, startTime, txt, pick(col)))
+
+collectLevels() =>
+    array<Level> lv = array.new<Level>()
+    addLevel(lv, ok4h and show4hOpen,     h4_o,                  h4_t,  txtOf('4H-O', '4H Open'),         color4h)
+    addLevel(lv, ok4h and show4hRange,    ph4_h,                 ph4_t, txtOf('P4H-H', 'Prev 4H High'),   color4h)
+    addLevel(lv, ok4h and show4hRange,    ph4_l,                 ph4_t, txtOf('P4H-L', 'Prev 4H Low'),    color4h)
+    addLevel(lv, ok4h and show4hMid,      (ph4_h + ph4_l) / 2,   ph4_t, txtOf('P4H-M', 'Prev 4H Mid'),    color4h)
+    addLevel(lv, okDaily and showDOpen,   d_o,                   d_t,   txtOf('DO', 'Daily Open'),        colorD)
+    addLevel(lv, okDaily and showDRange,  pd_h,                  pd_t,  txtOf('PDH', 'Prev Day High'),    colorD)
+    addLevel(lv, okDaily and showDRange,  pd_l,                  pd_t,  txtOf('PDL', 'Prev Day Low'),     colorD)
+    addLevel(lv, okDaily and showDMid,    (pd_h + pd_l) / 2,     pd_t,  txtOf('PDM', 'Prev Day Mid'),     colorD)
+    addLevel(lv, okDaily and showDClose,  pd_c,                  pd_t,  txtOf('PDC', 'Prev Day Close'),   colorD)
+    addLevel(lv, okDaily and showFdRange, fd_h,                  fd_t,  txtOf('FD-H', 'Week 1st Day High'), colorFd)
+    addLevel(lv, okDaily and showFdRange, fd_l,                  fd_t,  txtOf('FD-L', 'Week 1st Day Low'),  colorFd)
+    addLevel(lv, okDaily and showFdMid,   (fd_h + fd_l) / 2,     fd_t,  txtOf('FD-M', 'Week 1st Day Mid'),  colorFd)
+    addLevel(lv, okWeek and showWOpen,    w_o,                   w_t,   txtOf('WO', 'Weekly Open'),       colorW)
+    addLevel(lv, okWeek and showWRange,   pw_h,                  pw_t,  txtOf('PWH', 'Prev Week High'),   colorW)
+    addLevel(lv, okWeek and showWRange,   pw_l,                  pw_t,  txtOf('PWL', 'Prev Week Low'),    colorW)
+    addLevel(lv, okWeek and showWMid,     (pw_h + pw_l) / 2,     pw_t,  txtOf('PWM', 'Prev Week Mid'),    colorW)
+    addLevel(lv, okMonth and showMOpen,   m_o,                   m_t,   txtOf('MO', 'Monthly Open'),      colorM)
+    addLevel(lv, okMonth and showMRange,  pm_h,                  pm_t,  txtOf('PMH', 'Prev Month High'),  colorM)
+    addLevel(lv, okMonth and showMRange,  pm_l,                  pm_t,  txtOf('PML', 'Prev Month Low'),   colorM)
+    addLevel(lv, okMonth and showMMid,    (pm_h + pm_l) / 2,     pm_t,  txtOf('PMM', 'Prev Month Mid'),   colorM)
+    lv
+
+var array<line>  kl_lines  = array.new<line>()
+var array<label> kl_labels = array.new<label>()
+
+// Only the latest values matter, so everything is redrawn on the last bar
+if barstate.islast
+    for l in kl_lines
+        l.delete()
+    for lb in kl_labels
+        lb.delete()
+    kl_lines.clear()
+    kl_labels.clear()
+
+    array<Level> levels = collectLevels()
+    array<float> mergedPrice = array.new<float>()
+    int   x2  = rightTime(distanceRight)
+    int   xRa = rightTime(raDistance)
+    float tol = mergeTicks * syminfo.mintick
+
+    for L in levels
+        int x1 = displayStyle == 'Right Anchored' ? xRa : L.startTime
+        kl_lines.push(line.new(x1, L.price, x2, L.price, xloc = xloc.bar_time, color = L.col, width = lineWidth, style = lineStyleOf(lineStyleIn)))
+
+        string txt = showPrice ? L.txt + ' ' + str.tostring(L.price, format.mintick) : L.txt
+        int found = -1
+        if mergeLevels and mergedPrice.size() > 0
+            for j = 0 to mergedPrice.size() - 1
+                if math.abs(mergedPrice.get(j) - L.price) <= tol
+                    found := j
+                    break
+        if found >= 0
+            label existing = kl_labels.get(found)
+            existing.set_text(txt + ' / ' + existing.get_text())
+            existing.set_textcolor(L.col)
+        else
+            mergedPrice.push(L.price)
+            kl_labels.push(label.new(x2, L.price, txt, xloc = xloc.bar_time, style = label.style_label_left,
+                 color = color.new(color.black, 100), textcolor = L.col, size = textSizeOf(textSizeIn)))
+
+// ═══════════════════════════════════════ Alerts ═══════════════════════════════════════
+crossMsg(bool show, float lvl, string lvlName) =>
+    string m = ''
+    if show and not na(lvl) and not na(close[1])
+        if close > lvl and close[1] <= lvl
+            m := lvlName + ' crossed UP ' + str.tostring(lvl, format.mintick) + '\n'
+        else if close < lvl and close[1] >= lvl
+            m := lvlName + ' crossed DOWN ' + str.tostring(lvl, format.mintick) + '\n'
+    m
+
+if alertsOn
+    string am = ''
+    am += crossMsg(ok4h and show4hRange,    ph4_h,               'Prev 4H High')
+    am += crossMsg(ok4h and show4hRange,    ph4_l,               'Prev 4H Low')
+    am += crossMsg(okDaily and showDRange,  pd_h,                'PDH')
+    am += crossMsg(okDaily and showDRange,  pd_l,                'PDL')
+    am += crossMsg(okDaily and showDMid,    (pd_h + pd_l) / 2,   'PDM')
+    am += crossMsg(okDaily and showDClose,  pd_c,                'PDC')
+    am += crossMsg(okDaily and showFdRange, fd_h,                'Week 1st Day High')
+    am += crossMsg(okDaily and showFdRange, fd_l,                'Week 1st Day Low')
+    am += crossMsg(okWeek and showWRange,   pw_h,                'PWH')
+    am += crossMsg(okWeek and showWRange,   pw_l,                'PWL')
+    am += crossMsg(okWeek and showWMid,     (pw_h + pw_l) / 2,   'PWM')
+    am += crossMsg(okMonth and showMRange,  pm_h,                'PMH')
+    am += crossMsg(okMonth and showMRange,  pm_l,                'PML')
+    am += crossMsg(okMonth and showMMid,    (pm_h + pm_l) / 2,   'PMM')
+    if str.length(am) > 0
+        alert(syminfo.ticker + ' (' + timeframe.period + ')\n' + am, alert.freq_once_per_bar_close)
+
+// ═══════════════════════════════════════ Session Open Lines ═══════════════════════════════════════
+type hz
+    array<line>  LN
+    array<label> LB
+
+var hz_1 = hz.new(array.new<line>(), array.new<label>())
+var hz_2 = hz.new(array.new<line>(), array.new<label>())
+var hz_3 = hz.new(array.new<line>(), array.new<label>())
+
+t_h1 = not na(time('', h1, sessTz))
+t_h2 = not na(time('', h2, sessTz))
+t_h3 = not na(time('', h3, sessTz))
+
+hzLine(bool use, bool t, hz obj, string txt, color col) =>
+    if use and timeframe.isintraday
+        if t and not t[1]
+            obj.LN.unshift(line.new(bar_index, open, bar_index, open, style = lineStyleOf(hzStyleIn), width = hzWidth, color = col))
+            obj.LB.unshift(label.new(bar_index + labelOffset, open, txt, style = label.style_label_left,
+                 color = color.new(color.black, 100), textcolor = hzTextColor, size = textSizeOf(textSizeIn)))
+            if obj.LN.size() > maxDays
+                obj.LN.pop().delete()
+                obj.LB.pop().delete()
+        if not t and obj.LN.size() > 0
+            obj.LN.first().set_x2(bar_index)
+            obj.LB.first().set_x(bar_index + labelOffset)
+
+hzLine(use_h1, t_h1, hz_1, h1_text, h1_color)
+hzLine(use_h2, t_h2, hz_2, h2_text, h2_color)
+hzLine(use_h3, t_h3, hz_3, h3_text, h3_color)

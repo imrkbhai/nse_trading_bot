@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Performance · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#0d1117; --surface:#161b22; --border:#30363d; --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#388bfd; --amber:#d29922; }
+  body { background: var(--bg); color: #e6edf3; }
+  .card { background: var(--surface); border: 1px solid var(--border); }
+  .kpi .label { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .value { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--muted); }
+  table.table { --bs-table-bg: transparent; font-size: .84rem; margin: 0; }
+  table.table td, table.table th { border-color: var(--border); white-space: nowrap; }
+  .table-wrap { max-height: 420px; overflow: auto; }
+  .badge-out { font-weight: 600; }
+  .o-TARGET, .o-PARTIAL { background: #23863633; color: var(--green); }
+  .o-STOP, .o-REJECTED { background: #f8514933; color: var(--red); }
+  .o-EXPIRED, .o-BREAKEVEN { background: #6e768133; color: #c9d1d9; }
+  .o-OPEN, .o-T1 { background: #388bfd33; color: #79c0ff; }
+  .halt { border-color: var(--red) !important; box-shadow: 0 0 0 1px var(--red) inset; }
+  .form-control, .form-select { background: var(--bg); border-color: var(--border); color: #e6edf3; }
+  h6.section { color: var(--muted); text-transform: uppercase; font-size: .78rem; letter-spacing: .05em; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+
+<div class="container-fluid py-3 px-3">
+  <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+    <h5 class="me-3 mb-0"><i class="bi bi-trophy me-2" style="color:var(--amber)"></i>Signal Performance</h5>
+    <div>
+      <label class="form-label small muted mb-0">Range</label>
+      <select id="fRange" class="form-select form-select-sm">
+        <option value="today">Today</option><option value="7d">7 days</option>
+        <option value="30d" selected>30 days</option><option value="90d">90 days</option><option value="all">All</option>
+      </select>
+    </div>
+    <div>
+      <label class="form-label small muted mb-0">Source</label>
+      <select id="fSource" class="form-select form-select-sm">
+        <option value="">All</option><option value="equity">Equity</option><option value="fno">FNO</option>
+        <option value="tradingview">TradingView</option>
+      </select>
+    </div>
+    <div>
+      <label class="form-label small muted mb-0">Symbol</label>
+      <input id="fSymbol" class="form-control form-control-sm" placeholder="e.g. RELIANCE" style="width:150px">
+    </div>
+    <button class="btn btn-sm btn-primary" onclick="load()"><i class="bi bi-funnel"></i> Apply</button>
+    <a id="csvLink" class="btn btn-sm btn-outline-secondary" href="#"><i class="bi bi-download"></i> Export CSV</a>
+    <span class="ms-auto small muted" id="updated"></span>
+  </div>
+
+  <div id="errorBox" class="alert alert-warning py-2 d-none"></div>
+
+  <div class="row g-2 mb-3" id="kpis"></div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-xl-8">
+      <div class="card p-3 h-100">
+        <h6 class="section">Equity curve (cumulative R)</h6>
+        <div style="height:280px"><canvas id="curve"></canvas></div>
+        <div class="small muted mt-2">R = P&amp;L ÷ initial risk (entry − stop). Trades without a valid stop count in points only.</div>
+      </div>
+    </div>
+    <div class="col-xl-4">
+      <div class="card p-3 mb-3" id="riskCard">
+        <h6 class="section">Today's risk</h6>
+        <div class="d-flex justify-content-between"><span class="muted">Realised today</span><b id="rToday">—</b></div>
+        <div class="d-flex justify-content-between"><span class="muted">Open trades</span><b id="rOpen">—</b></div>
+        <div class="d-flex justify-content-between"><span class="muted">Loss left before daily limit</span><b id="rLeft">—</b></div>
+        <div class="progress mt-2" style="height:6px;background:#30363d"><div id="rBar" class="progress-bar bg-success" style="width:100%"></div></div>
+        <div id="rHalt" class="small mt-2 d-none" style="color:var(--red)"><i class="bi bi-exclamation-octagon"></i> Daily loss limit reached — stop taking new trades today.</div>
+      </div>
+      <div class="card p-3">
+        <h6 class="section">Position size calculator</h6>
+        <div class="row g-2">
+          <div class="col-6"><label class="small muted">Capital ₹</label><input id="pCap" type="number" class="form-control form-control-sm" value="{{ risk.capital }}"></div>
+          <div class="col-6"><label class="small muted">Risk / trade %</label><input id="pRisk" type="number" step="0.1" class="form-control form-control-sm" value="{{ risk.risk_pct }}"></div>
+          <div class="col-6"><label class="small muted">Entry</label><input id="pEntry" type="number" step="0.05" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="small muted">Stop loss</label><input id="pStop" type="number" step="0.05" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="small muted">Lot size (1 = cash)</label><input id="pLot" type="number" class="form-control form-control-sm" value="1"></div>
+          <div class="col-6 d-flex align-items-end"><button class="btn btn-sm btn-outline-info w-100" onclick="document.getElementById('pLot').value={{ risk.lot }};calc()">NIFTY lot ({{ risk.lot }})</button></div>
+        </div>
+        <div class="mt-2 small" id="pOut">Enter entry and stop.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-4"><div class="card p-3"><h6 class="section">By source</h6><div class="table-wrap" id="tSource"></div></div></div>
+    <div class="col-lg-4"><div class="card p-3"><h6 class="section">By outcome</h6><div class="table-wrap" id="tOutcome"></div></div></div>
+    <div class="col-lg-4"><div class="card p-3"><h6 class="section">By confidence</h6><div class="table-wrap" id="tConf"></div>
+      <div class="small muted mt-2">Higher bands should show a higher win rate if the confidence score is useful.</div></div></div>
+    <div class="col-lg-6"><div class="card p-3"><h6 class="section">By hour of entry (IST)</h6><div class="table-wrap" id="tHour"></div></div></div>
+    <div class="col-lg-6"><div class="card p-3"><h6 class="section">Top symbols</h6><div class="table-wrap" id="tSymbol"></div></div></div>
+  </div>
+
+  <div class="card p-3 mb-3" id="valCard">
+    <h6 class="section">Robustness check <span class="muted text-lowercase">(is the edge real or luck? uses the filters above; figures in R)</span></h6>
+    <div id="valVerdict" class="small mb-2"></div>
+    <div class="row g-3">
+      <div class="col-lg-4"><div id="valBoot"></div></div>
+      <div class="col-lg-4"><div id="valMc"></div></div>
+      <div class="col-lg-4"><div id="valTail"></div></div>
+      <div class="col-lg-6"><div class="small muted mb-1">Stability across time slices</div><div class="table-wrap" id="valFolds"></div></div>
+      <div class="col-lg-6"><div class="small muted mb-1">Deepest drawdowns</div><div class="table-wrap" id="valDd"></div></div>
+    </div>
+  </div>
+
+  <div class="card p-3 mb-3" id="paperCard">
+    <h6 class="section">Paper trading <span class="muted text-lowercase">(simulated; sized by your risk limits, after brokerage and slippage)</span></h6>
+    <div id="paperErr" class="small muted d-none"></div>
+    <div id="paperBody" class="d-none">
+      <div class="row g-2 mb-3" id="paperKpis"></div>
+      <div id="paperHalt" class="small mb-2 d-none" style="color:var(--red)"><i class="bi bi-exclamation-octagon"></i> Daily loss limit reached — new signals are being rejected today.</div>
+      <div class="table-wrap" id="tPaper"></div>
+    </div>
+  </div>
+
+  <div class="card p-3">
+    <h6 class="section">Signals &amp; outcomes (latest 500)</h6>
+    <div class="table-wrap" style="max-height:560px" id="tTrades"></div>
+    <div class="small muted mt-2">Outcomes are simulated from 5-minute candles (stop checked before target in the same bar; open trades expire at the session close). FNO trades use the engine's own T1/T2/SL exits. Not investment advice.</div>
+  </div>
+</div>
+
+<script>
+const MAX_LOSS_R = {{ risk.max_loss_r }};
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v, d = 2) => v == null ? '—' : Number(v).toFixed(d);
+const signed = (v, d = 2, suffix = '') => v == null ? '—' : `<span class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${Number(v).toFixed(d)}${suffix}</span>`;
+let chart;
+
+function params() {
+  const p = new URLSearchParams({ range: fRange.value });
+  if (fSource.value) p.set('source', fSource.value);
+  if (fSymbol.value.trim()) p.set('symbol', fSymbol.value.trim().toUpperCase());
+  return p;
+}
+
+function kpi(label, value, hint = '') {
+  return `<div class="col-6 col-md-3 col-xl"><div class="card kpi p-2 px-3 h-100" title="${esc(hint)}">
+    <div class="label">${label}</div><div class="value">${value}</div></div></div>`;
+}
+
+function groupTable(rows, keyLabel) {
+  if (!rows || !rows.length) return '<div class="muted small">No closed trades.</div>';
+  return `<table class="table table-sm"><thead><tr><th>${keyLabel}</th><th class="text-end">Trades</th>
+    <th class="text-end">Win %</th><th class="text-end">Avg R</th><th class="text-end">Total R</th><th class="text-end">Pts</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(r.key)}</td><td class="text-end">${r.trades}</td>
+      <td class="text-end">${r.win_rate == null ? '—' : r.win_rate + '%'}</td>
+      <td class="text-end">${signed(r.avg_r)}</td><td class="text-end">${signed(r.total_r)}</td>
+      <td class="text-end">${signed(r.total_pts)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function tradesTable(rows) {
+  if (!rows.length) return '<div class="muted small">No signals in this range.</div>';
+  return `<table class="table table-sm table-hover"><thead><tr><th>Time</th><th>Source</th><th>Symbol</th><th>Side</th>
+    <th class="text-end">Entry</th><th class="text-end">Target</th><th class="text-end">Stop</th><th class="text-end">Conf</th>
+    <th>Outcome</th><th class="text-end">Exit</th><th class="text-end">P&amp;L pts</th><th class="text-end">R</th></tr></thead><tbody>
+    ${rows.map(t => {
+      const out = t.status === 'OPEN' ? (t.outcome || 'OPEN') : (t.outcome || t.status);
+      const chartSymbol = t.symbol && t.symbol.includes(':') ? t.symbol : 'NSE:' + t.symbol;
+      const chartUrl = /^NSE:/i.test(chartSymbol)
+        ? `/chart?symbol=${encodeURIComponent(chartSymbol)}`
+        : `/wickline/#s=${encodeURIComponent(chartSymbol)}&tf=15`;
+      return `<tr class="sd-clickable" onclick="openSignal(${Number(t.id)})" title="Click for chart & details"><td class="muted">${esc((t.time || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(t.source)}</td>
+        <td><a class="link-light" onclick="event.stopPropagation()" href="${chartUrl}">${esc(t.symbol)}</a></td>
+        <td class="${t.side === 'BUY' ? 'pos' : 'neg'}">${esc(t.signal_type || t.side)}</td>
+        <td class="text-end">${num(t.entry)}</td><td class="text-end">${num(t.target)}</td><td class="text-end">${num(t.stop_loss)}</td>
+        <td class="text-end">${t.confidence ? num(t.confidence, 0) : '—'}</td>
+        <td><span class="badge badge-out o-${esc(out)}">${esc(out)}</span></td>
+        <td class="text-end">${num(t.exit_price)}</td><td class="text-end">${signed(t.pnl_pts)}</td><td class="text-end">${signed(t.r_multiple)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+function drawCurve(points) {
+  const data = { labels: points.map(p => (p.time || '').replace('T', ' ').slice(5, 16)),
+    datasets: [{ label: 'Cumulative R', data: points.map(p => p.cum_r), borderColor: '#388bfd',
+      backgroundColor: '#388bfd22', fill: true, tension: .15, pointRadius: points.length > 80 ? 0 : 2 }] };
+  const opts = { responsive: true, maintainAspectRatio: false, animation: false,
+    plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: ctx => points[ctx.dataIndex].symbol || '' } } },
+    scales: { x: { ticks: { color: '#8b949e', maxTicksLimit: 10 }, grid: { color: '#21262d' } },
+              y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } } } };
+  if (chart) { chart.data = data; chart.update(); } else { chart = new Chart(document.getElementById('curve'), { type: 'line', data, options: opts }); }
+}
+
+function renderRisk(r) {
+  rToday.innerHTML = signed(r.today_r, 2, 'R');
+  rOpen.textContent = r.open_trades;
+  rLeft.textContent = num(r.remaining_r) + 'R of ' + num(r.daily_max_loss_r) + 'R';
+  const pct = Math.max(0, Math.min(100, 100 * r.remaining_r / r.daily_max_loss_r));
+  rBar.style.width = pct + '%';
+  rBar.className = 'progress-bar ' + (pct > 50 ? 'bg-success' : pct > 0 ? 'bg-warning' : 'bg-danger');
+  rHalt.classList.toggle('d-none', !r.halt);
+  riskCard.classList.toggle('halt', r.halt);
+}
+
+const inr = (v, d = 0) => v == null ? '—' : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: d });
+const signedInr = v => v == null ? '—' : `<span class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : v < 0 ? '-' : ''}${inr(Math.abs(v))}</span>`;
+
+function paperTable(rows) {
+  if (!rows.length) return '<div class="muted small">No paper trades yet — they appear when signals fire.</div>';
+  return `<table class="table table-sm"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="text-end">Qty</th>
+    <th class="text-end">Entry</th><th class="text-end">Stop</th><th class="text-end">Risk</th><th>Committee</th><th>Status</th>
+    <th class="text-end">Costs</th><th class="text-end">Net P&amp;L</th></tr></thead><tbody>
+    ${rows.map(t => {
+      const status = t.status === 'REJECTED' ? 'REJECTED' : (t.status === 'OPEN' ? 'OPEN' : (t.outcome || 'CLOSED'));
+      const detail = t.status === 'REJECTED' ? ` title="${esc(t.reject_reason)}"` : '';
+      const c = t.committee || {};
+      const tip = [...(c.bull || []).map(x => '+ ' + x), ...(c.bear || []).map(x => '− ' + x)].join('\n');
+      const vcls = { TAKE: 'pos', SKIP: 'neg' }[t.committee_verdict] || 'muted';
+      const verdict = t.committee_verdict ? `<span class="${vcls}" title="${esc(tip)}">${esc(t.committee_verdict)} ${num(t.committee_score, 0)}</span>` : '—';
+      return `<tr><td class="muted">${esc((t.opened_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(t.symbol)}</td>
+        <td class="${t.side === 'BUY' ? 'pos' : 'neg'}">${esc(t.side)}</td><td class="text-end">${t.qty || '—'}</td>
+        <td class="text-end">${num(t.entry)}</td><td class="text-end">${num(t.stop_loss)}</td>
+        <td class="text-end">${t.risk_inr ? inr(t.risk_inr) : '—'}</td><td>${verdict}</td>
+        <td><span class="badge badge-out o-${esc(status)}"${detail}>${esc(status)}</span>${t.status === 'REJECTED' ? `<span class="small muted ms-2">${esc(t.reject_reason)}</span>` : ''}</td>
+        <td class="text-end">${t.costs == null ? '—' : inr(t.costs)}</td><td class="text-end">${signedInr(t.net_pnl)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+async function loadValidation() {
+  try {
+    const res = await fetch('/api/performance/validation?' + params().toString(), { cache: 'no-store' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+    const v = d.verdict, b = d.bootstrap, m = d.monte_carlo, t = d.tail_risk;
+    const color = { promising: 'pos', negative: 'neg', unproven: '', insufficient: 'muted' }[v.level] || '';
+    valVerdict.innerHTML = `<b class="${color}">${esc(v.level.toUpperCase())}</b> — ${esc(v.text)}`;
+    const row = (k, val) => `<div class="d-flex justify-content-between small"><span class="muted">${k}</span><b>${val}</b></div>`;
+    valBoot.innerHTML = d.trades ? `<div class="small muted mb-1">Bootstrap (${d.trades} trades)</div>`
+      + row('Expectancy', signed(b.mean_r, 3, 'R'))
+      + row('95% interval', `${num(b.ci_low, 3)} to ${num(b.ci_high, 3)}R`)
+      + row('Chance expectancy > 0', b.p_positive + '%')
+      + row('Win rate (95%)', `${b.win_rate}% (${b.win_low}–${b.win_high}%)`) : '<div class="muted small">No closed trades in range.</div>';
+    valMc.innerHTML = d.trades ? `<div class="small muted mb-1">Monte Carlo (${m.runs} runs × ${m.horizon} trades)</div>`
+      + row('Final R: 5% / median / 95%', `${m.final_r_p5} / ${m.final_r_median} / ${m.final_r_p95}`)
+      + row('Chance of finishing negative', m.prob_loss + '%')
+      + row('Max drawdown: median / 95%', `${m.max_dd_median}R / ${m.max_dd_p95}R`)
+      + row(`Chance of ≥${m.ruin_r}R drawdown`, m.prob_dd_exceeds_ruin + '%') : '';
+    valTail.innerHTML = d.trades ? `<div class="small muted mb-1">Tail risk per trade</div>`
+      + row(`VaR ${t.level}%`, num(t.var_r, 2) + 'R') + row(`Expected shortfall`, num(t.es_r, 2) + 'R')
+      + row('Worst trade', '-' + num(t.worst_r, 2) + 'R') : '';
+    valFolds.innerHTML = d.walk_forward.length ? `<table class="table table-sm"><thead><tr><th>Slice</th><th class="text-end">Trades</th>
+      <th class="text-end">Win %</th><th class="text-end">Avg R</th><th class="text-end">Total R</th></tr></thead><tbody>
+      ${d.walk_forward.map(f => `<tr><td>${f.fold}</td><td class="text-end">${f.trades}</td><td class="text-end">${f.win_rate}%</td>
+        <td class="text-end">${signed(f.mean_r, 3)}</td><td class="text-end">${signed(f.total_r)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="muted small">Needs at least 12 trades.</div>';
+    valDd.innerHTML = d.drawdowns.length ? `<table class="table table-sm"><thead><tr><th class="text-end">Depth</th>
+      <th class="text-end">Trades down</th><th class="text-end">Trades to recover</th></tr></thead><tbody>
+      ${d.drawdowns.map(e => `<tr><td class="text-end neg">-${e.depth_r}R</td><td class="text-end">${e.trades_down}</td>
+        <td class="text-end">${e.recovered ? e.trades_to_recover : 'not yet'}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="muted small">No drawdowns.</div>';
+  } catch (e) {
+    valVerdict.textContent = 'Robustness check unavailable: ' + e.message;
+  }
+}
+
+async function loadPaper() {
+  try {
+    const res = await fetch('/api/paper', { cache: 'no-store' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+    paperErr.classList.add('d-none');
+    paperBody.classList.remove('d-none');
+    const s = d.summary, t = s.today;
+    paperKpis.innerHTML = [
+      kpi('Equity', inr(s.equity), `Starting capital ${inr(s.capital)}`),
+      kpi('Net P&L', signedInr(s.net_pnl), 'All closed paper trades, after costs'),
+      kpi('Today', signedInr(t.net_pnl), `${t.trades} trade(s), ${t.rejected} rejected`),
+      kpi('Loss left today', inr(t.loss_left), `Daily limit ${inr(t.loss_limit)} (realised losses + open risk)`),
+      kpi('Open', `${s.open} / ${s.limits.max_open_trades}`, `Risk at stop ${inr(s.open_risk)}`),
+      kpi('Win rate', s.win_rate == null ? '—' : s.win_rate + '%', `${s.closed} closed, costs ${inr(s.costs)}`),
+      kpi('Sharpe', num(s.risk_metrics.sharpe), `Daily, annualised, 6.5% risk-free. Needs 5+ trading days (${s.risk_metrics.days} so far)`),
+      kpi('Sortino', num(s.risk_metrics.sortino), 'Like Sharpe but only downside days count'),
+      kpi('Max drawdown', s.risk_metrics.max_drawdown_pct == null ? '—' : s.risk_metrics.max_drawdown_pct + '%', 'Worst peak-to-trough fall of the paper account'),
+      kpi('Calmar', num(s.risk_metrics.calmar), 'Annualised return ÷ max drawdown'),
+    ].join('');
+    paperHalt.classList.toggle('d-none', !t.halt);
+    tPaper.innerHTML = paperTable(d.trades);
+  } catch (e) {
+    paperBody.classList.add('d-none');
+    paperErr.textContent = 'Paper trading unavailable: ' + e.message;
+    paperErr.classList.remove('d-none');
+  }
+}
+
+async function load() {
+  loadValidation();
+  const p = params();
+  csvLink.href = '/api/signals/export.csv?' + p.toString();
+  try {
+    const res = await fetch('/api/performance?' + p.toString(), { cache: 'no-store' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+    errorBox.classList.add('d-none');
+    const s = d.summary;
+    kpis.innerHTML = [
+      kpi('Closed trades', s.trades, 'Resolved signals in range'),
+      kpi('Win rate', s.win_rate == null ? '—' : s.win_rate + '%', 'Wins ÷ (wins + losses)'),
+      kpi('Expectancy', signed(s.avg_r, 2, 'R'), 'Average R per closed trade'),
+      kpi('Profit factor', num(s.profit_factor), 'Gross win ÷ gross loss (R)'),
+      kpi('Total', signed(s.total_r, 2, 'R'), 'Sum of R'),
+      kpi('Max drawdown', s.max_drawdown_r ? '-' + num(s.max_drawdown_r) + 'R' : '—', 'Largest peak-to-trough fall in cumulative R'),
+      kpi('Loss streak', s.max_loss_streak, 'Most consecutive losing trades'),
+      kpi('Open', s.open, 'Signals still being tracked'),
+    ].join('');
+    drawCurve(d.equity_curve);
+    renderRisk(d.risk);
+    tSource.innerHTML = groupTable(d.by_source, 'Source');
+    tOutcome.innerHTML = groupTable(d.by_outcome, 'Outcome');
+    tConf.innerHTML = groupTable(d.by_confidence, 'Confidence');
+    tHour.innerHTML = groupTable(d.by_hour, 'Hour');
+    tSymbol.innerHTML = groupTable(d.by_symbol, 'Symbol');
+    tTrades.innerHTML = tradesTable(d.trades);
+    updated.textContent = 'Updated ' + new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
+  } catch (e) {
+    errorBox.textContent = 'Could not load performance: ' + e.message;
+    errorBox.classList.remove('d-none');
+  }
+}
+
+function calc() {
+  const cap = +pCap.value, risk = +pRisk.value, entry = +pEntry.value, stop = +pStop.value, lot = Math.max(1, +pLot.value || 1);
+  if (!entry || !stop || entry === stop) { pOut.textContent = 'Enter entry and stop.'; return; }
+  const riskAmt = cap * risk / 100, perUnit = Math.abs(entry - stop);
+  const units = Math.floor(riskAmt / perUnit / lot) * lot;
+  const exposure = units * entry;
+  pOut.innerHTML = units > 0
+    ? `Risk ₹${riskAmt.toFixed(0)} → <b>${units} qty</b>${lot > 1 ? ` (${units / lot} lot${units / lot > 1 ? 's' : ''})` : ''} · exposure ₹${exposure.toFixed(0)}`
+      + (exposure > cap ? ' <span class="neg">· exceeds capital</span>' : '')
+    : `<span class="neg">Risk per ${lot > 1 ? 'lot' : 'share'} (₹${(perUnit * lot).toFixed(0)}) exceeds ₹${riskAmt.toFixed(0)} budget.</span>`;
+}
+['pCap', 'pRisk', 'pEntry', 'pStop', 'pLot'].forEach(id => document.getElementById(id).addEventListener('input', calc));
+fRange.addEventListener('change', load);
+fSource.addEventListener('change', load);
+fSymbol.addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+load();
+loadPaper();
+setInterval(() => { if (!document.hidden) { load(); loadPaper(); } }, 60000);
+</script>
+{% include "_signal_drawer.html" %}
+</body>
+</html>

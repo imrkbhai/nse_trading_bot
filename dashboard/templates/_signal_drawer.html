@@ -1,0 +1,131 @@
+{#- Signal detail drawer. Call openSignal(id) from any page; needs /api/signals/<id>. -#}
+<style>
+  .sd-overlay { position: fixed; inset: 0; background: #0008; z-index: 1990; display: none; }
+  .sd-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: #0f1319;
+              border-left: 1px solid #30363d; z-index: 2000; transform: translateX(100%); transition: transform .2s;
+              display: flex; flex-direction: column; color: #e6edf3; font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .sd-open .sd-overlay { display: block; } .sd-open .sd-panel { transform: none; }
+  .sd-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #30363d; }
+  .sd-head h5 { margin: 0; font-size: 16px; } .sd-x { margin-left: auto; background: none; border: 0; color: #8b949e; font-size: 22px; cursor: pointer; }
+  .sd-body { overflow: auto; padding: 14px 16px; flex: 1; }
+  .sd-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .sd-cell { background: #161b22; border: 1px solid #262c38; border-radius: 6px; padding: 6px 8px; }
+  .sd-cell small { display: block; color: #8b949e; font-size: 11px; text-transform: uppercase; }
+  .sd-cell b { font-variant-numeric: tabular-nums; }
+  .sd-chart { height: 300px; border: 1px solid #262c38; border-radius: 6px; margin-bottom: 12px; position: relative; }
+  .sd-note { color: #8b949e; font-size: 12px; }
+  .sd-pos { color: #3fb950; } .sd-neg { color: #f85149; }
+  .sd-reasons li { margin-bottom: 2px; }
+  .sd-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #21262d; font-size: 12px; }
+  .sd-clickable { cursor: pointer; } .sd-clickable:hover td { background: #388bfd14 !important; }
+  @media (max-width: 600px) { .sd-grid { grid-template-columns: repeat(2, 1fr); } }
+</style>
+<div id="sdRoot">
+  <div class="sd-overlay" onclick="closeSignal()"></div>
+  <aside class="sd-panel" aria-label="Signal details">
+    <div class="sd-head"><h5 id="sdTitle">Signal</h5><span id="sdTag" class="sd-tag"></span>
+      <a id="sdChartLink" class="sd-note" href="#" style="margin-left:8px">Open in Charts ↗</a>
+      <button class="sd-x" onclick="closeSignal()" title="Close (Esc)">×</button></div>
+    <div class="sd-body">
+      <div class="sd-grid" id="sdGrid"></div>
+      <div class="sd-chart" id="sdChart"></div>
+      <div class="sd-note" id="sdChartNote"></div>
+      <h6 style="margin-top:12px">Why this signal</h6>
+      <ul class="sd-reasons" id="sdReasons"></ul>
+      <div id="sdEvents"></div>
+      <div class="sd-note">Chart: <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener" style="color:#8b949e">TradingView Lightweight Charts</a>. Outcomes are simulated from 5-minute candles.</div>
+    </div>
+  </aside>
+</div>
+<script>
+(function () {
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const n = (v, d = 2) => v == null ? '—' : Number(v).toFixed(d);
+  const sgn = (v, d = 2, s = '') => v == null ? '—' : `<span class="${v > 0 ? 'sd-pos' : v < 0 ? 'sd-neg' : ''}">${v > 0 ? '+' : ''}${Number(v).toFixed(d)}${s}</span>`;
+  let chart = null;
+
+  function loadLib() {
+    if (window.LightweightCharts) return Promise.resolve();
+    return new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';
+      s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+    });
+  }
+  // Signal times are IST wall-clock strings; the candles API encodes IST as UTC seconds.
+  const tsOf = iso => iso ? Math.floor(Date.parse(iso.slice(0, 19) + 'Z') / 1000) : null;
+
+  function draw(sig, candles) {
+    const el = document.getElementById('sdChart');
+    if (chart) { chart.remove(); chart = null; }
+    if (!candles.length) return;
+    chart = LightweightCharts.createChart(el, { autoSize: true,
+      layout: { background: { color: '#0f1319' }, textColor: '#8b949e' },
+      grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
+      timeScale: { timeVisible: true, secondsVisible: false }, rightPriceScale: { borderColor: '#262c38' } });
+    const series = chart.addCandlestickSeries({ upColor: '#3fb950', downColor: '#f85149', borderVisible: false,
+      wickUpColor: '#3fb950', wickDownColor: '#f85149' });
+    series.setData(candles);
+    const line = (price, color, title, style = 0) => price && series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
+    line(sig.entry, '#79c0ff', 'Entry');
+    line(sig.target, '#3fb950', 'Target', 2);
+    line(sig.stop_loss, '#f85149', 'Stop', 2);
+    if (sig.exit_price) line(sig.exit_price, '#d29922', 'Exit', 1);
+    const markers = [];
+    const et = tsOf(sig.time), xt = tsOf(sig.exit_time);
+    const snap = t => { let best = candles[0].time; for (const c of candles) if (c.time <= t) best = c.time; return best; };
+    if (et) markers.push({ time: snap(et), position: sig.side === 'SELL' ? 'aboveBar' : 'belowBar',
+      color: '#79c0ff', shape: sig.side === 'SELL' ? 'arrowDown' : 'arrowUp', text: sig.side || 'Entry' });
+    if (xt) markers.push({ time: snap(xt), position: 'aboveBar', color: '#d29922', shape: 'circle', text: sig.outcome || 'Exit' });
+    markers.sort((a, b) => a.time - b.time);
+    series.setMarkers(markers);
+    chart.timeScale().fitContent();
+  }
+
+  window.openSignal = async function (id) {
+    if (!id) return;
+    document.body.classList.add('sd-open');
+    document.getElementById('sdTitle').textContent = 'Loading…';
+    document.getElementById('sdGrid').innerHTML = '';
+    document.getElementById('sdReasons').innerHTML = '';
+    document.getElementById('sdEvents').innerHTML = '';
+    document.getElementById('sdChartNote').textContent = '';
+    try {
+      const [res] = await Promise.all([fetch('/api/signals/' + encodeURIComponent(id)), loadLib()]);
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.status);
+      const s = d.signal;
+      document.getElementById('sdTitle').textContent = `${s.symbol} · ${s.signal_type || s.side}`;
+      const out = s.status === 'OPEN' ? (s.outcome || 'OPEN') : (s.outcome || s.status);
+      document.getElementById('sdTag').textContent = `${s.source} · ${out}`;
+      const sym = s.symbol && s.symbol.includes(':') ? s.symbol : 'NSE:' + s.symbol;
+      document.getElementById('sdChartLink').href = /^NSE:/i.test(sym)
+        ? '/chart?symbol=' + encodeURIComponent(sym) + '&tf=5'
+        : '/wickline/#s=' + encodeURIComponent(sym) + '&tf=5';
+      const cells = [
+        ['Time', esc((s.time || '').replace('T', ' ').slice(0, 16))], ['Entry', n(s.entry)], ['Target', n(s.target)], ['Stop', n(s.stop_loss)],
+        ['Confidence', s.confidence ? n(s.confidence, 0) + '%' : '—'], ['Exit', n(s.exit_price)],
+        ['P&L pts', sgn(s.pnl_pts)], ['R', sgn(s.r_multiple, 2, 'R')],
+      ];
+      if (s.entry && s.stop_loss && s.target) {
+        const risk = Math.abs(s.entry - s.stop_loss), reward = Math.abs(s.target - s.entry);
+        if (risk) cells.push(['Planned R:R', '1 : ' + (reward / risk).toFixed(2)]);
+      }
+      if (s.exit_time) cells.push(['Exit time', esc(s.exit_time.replace('T', ' ').slice(0, 16))]);
+      document.getElementById('sdGrid').innerHTML = cells.map(([k, v]) => `<div class="sd-cell"><small>${k}</small><b>${v}</b></div>`).join('');
+      document.getElementById('sdReasons').innerHTML = (s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('') || '<li class="sd-note">No reasons recorded.</li>';
+      if (d.events && d.events.length) {
+        document.getElementById('sdEvents').innerHTML = '<h6>Trade events</h6><ul>' + d.events.map(e =>
+          `<li>${esc(e.time.slice(11, 16))} · <b>${esc(e.signal_type)}</b> ${e.exit_price ? '@ ' + n(e.exit_price) : ''} ${e.pnl_pts != null ? '· ' + sgn(e.pnl_pts) + ' pts' : ''}</li>`).join('') + '</ul>';
+      }
+      draw(s, d.candles || []);
+      document.getElementById('sdChartNote').textContent = d.candles_error || (d.candles && d.candles.length ? 'Session candles (5m, IST)' : 'No candles for this day.');
+    } catch (e) {
+      document.getElementById('sdTitle').textContent = 'Could not load signal';
+      document.getElementById('sdChartNote').textContent = e.message;
+    }
+  };
+  window.closeSignal = () => document.body.classList.remove('sd-open');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') window.closeSignal(); });
+})();
+</script>

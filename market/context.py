@@ -1,0 +1,225 @@
+"""Market context for the dashboard: options positioning, FII/DII flows, regime and pivots.
+
+Every block is computed independently and cached; a failing source shows its
+error instead of breaking the panel. This is context, not a trade signal.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime
+from typing import Callable, List, Optional
+from zoneinfo import ZoneInfo
+
+import requests
+
+from strategies import regime as regime_mod
+from strategies.pine_port import to_ist_naive
+
+logger = logging.getLogger(__name__)
+IST = ZoneInfo("Asia/Kolkata")
+
+NSE_BASE = "https://www.nseindia.com"
+NSE_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/124.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": f"{NSE_BASE}/reports/fii-dii",
+}
+NIFTY_SPOT = "NSE:NIFTY50-INDEX"
+
+
+def _num(v) -> Optional[float]:
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_fii_dii(session: Optional[requests.Session] = None, timeout: float = 10.0) -> List[dict]:
+    """Provisional FII/FPI and DII cash-market activity (₹ crore) from NSE."""
+    s = session or requests.Session()
+    s.headers.update(NSE_HEADERS)
+    s.get(NSE_BASE, timeout=timeout)  # cookies required by NSE's API
+    r = s.get(f"{NSE_BASE}/api/fiidiiTradeReact", timeout=timeout)
+    r.raise_for_status()
+    return parse_fii_dii(r.json())
+
+
+def parse_fii_dii(data) -> List[dict]:
+    out = []
+    for item in data or []:
+        cat = str(item.get("category", "")).strip()
+        net = _num(item.get("netValue"))
+        if not cat or net is None:
+            continue
+        out.append({"category": "FII" if "FII" in cat.upper() or "FPI" in cat.upper() else
+                    "DII" if "DII" in cat.upper() else cat,
+                    "date": item.get("date"), "buy": _num(item.get("buyValue")),
+                    "sell": _num(item.get("sellValue")), "net": net})
+    return out
+
+
+def cpr(high: float, low: float, close: float) -> dict:
+    """Central pivot range + classic R1/S1/R2/S2 from the prior day."""
+    p = (high + low + close) / 3
+    bc = (high + low) / 2
+    tc = 2 * p - bc
+    return {"pivot": round(p, 2), "tc": round(max(tc, bc), 2), "bc": round(min(tc, bc), 2),
+            "r1": round(2 * p - low, 2), "s1": round(2 * p - high, 2),
+            "r2": round(p + (high - low), 2), "s2": round(p - (high - low), 2),
+            "width_pct": round(abs(tc - bc) / p * 100, 3) if p else None}
+
+
+def options_block(chain: dict) -> dict:
+    rows = chain.get("rows") or []
+
+    def best(side):
+        cands = [(r["strike"], (r.get(side) or {}).get("oi_lakh") or 0) for r in rows]
+        return max(cands, key=lambda x: x[1])[0] if cands else None
+
+    return {
+        "spot": (chain.get("spot") or {}).get("ltp"),
+        "atm": chain.get("atm"),
+        "pcr": chain.get("pcr"),
+        "max_pain": chain.get("max_pain"),
+        "call_wall": best("ce"),   # highest call OI near ATM → resistance
+        "put_wall": best("pe"),    # highest put OI near ATM → support
+        "call_oi_chg_lakh": chain.get("call_oi_chg_lakh"),
+        "put_oi_chg_lakh": chain.get("put_oi_chg_lakh"),
+        "vix": chain.get("vix"),
+        "vix_chg_pct": chain.get("vix_chg_pct"),
+    }
+
+
+def bias(ctx: dict) -> dict:
+    """Plain-language reading of the context with a -3..+3 tilt score."""
+    notes, score = [], 0
+    o = ctx.get("options") or {}
+    pcr = o.get("pcr")
+    if pcr is not None:
+        if pcr >= 1.2:
+            score += 1
+            notes.append(("bull", f"PCR {pcr:.2f}: heavy put writing (support below)"))
+        elif pcr <= 0.8:
+            score -= 1
+            notes.append(("bear", f"PCR {pcr:.2f}: heavy call writing (resistance above)"))
+        else:
+            notes.append(("flat", f"PCR {pcr:.2f}: balanced"))
+    spot, mp = o.get("spot"), o.get("max_pain")
+    if spot and mp:
+        gap = spot - mp
+        notes.append(("flat", f"Spot {gap:+.0f} pts vs max pain {mp:.0f} (pull toward it near expiry)"))
+    if o.get("put_wall") and o.get("call_wall"):
+        notes.append(("flat", f"OI range: {o['put_wall']:.0f} (put wall) – {o['call_wall']:.0f} (call wall)"))
+
+    fii = next((f for f in ctx.get("fii_dii") or [] if f["category"] == "FII"), None)
+    if fii:
+        if fii["net"] > 500:
+            score += 1
+            notes.append(("bull", f"FII net buyers ₹{fii['net']:,.0f} cr ({fii.get('date')})"))
+        elif fii["net"] < -500:
+            score -= 1
+            notes.append(("bear", f"FII net sellers ₹{fii['net']:,.0f} cr ({fii.get('date')})"))
+
+    reg = (ctx.get("nifty") or {}).get("regime")
+    if reg:
+        if reg["name"] == "trend_up":
+            score += 1
+        elif reg["name"] == "trend_down":
+            score -= 1
+        tone = "bull" if "up" in reg["name"] else "bear" if "down" in reg["name"] else "flat"
+        tip = " — favour mean reversion / value-area plays" if reg["name"] == "range" else \
+            " — favour trend pullbacks" if reg["name"].startswith("trend") else ""
+        notes.append((tone, f"NIFTY {reg['label']} (ADX {reg['adx']:.0f}){tip}"))
+        if reg.get("volatile"):
+            notes.append(("bear", "India VIX elevated: wider stops, smaller size"))
+
+    piv = (ctx.get("nifty") or {}).get("pivots")
+    last = (ctx.get("nifty") or {}).get("last")
+    if piv and last:
+        where = "above" if last > piv["tc"] else "below" if last < piv["bc"] else "inside"
+        notes.append(("bull" if where == "above" else "bear" if where == "below" else "flat",
+                      f"NIFTY {where} CPR ({piv['bc']:.0f}–{piv['tc']:.0f})"
+                      + (" · narrow CPR: trending day likely" if piv.get("width_pct") and piv["width_pct"] < 0.1 else "")))
+
+    score = max(-3, min(3, score))
+    label = "Bullish tilt" if score >= 2 else "Mild bullish" if score == 1 else \
+        "Bearish tilt" if score <= -2 else "Mild bearish" if score == -1 else "Neutral"
+    return {"score": score, "label": label, "notes": [{"tone": t, "text": x} for t, x in notes]}
+
+
+class MarketContextService:
+    def __init__(self, chain_service: Callable[[], object], client: Callable[[], object],
+                 fii_fetch: Callable[[], List[dict]] = fetch_fii_dii, ttl: float = 60.0, fii_ttl: float = 1800.0,
+                 regime_cfg: Optional[dict] = None, openbb_provider: Optional[object] = None):
+        self._chain = chain_service
+        self._client = client
+        self._fii_fetch = fii_fetch
+        self._openbb = openbb_provider
+        self.ttl, self.fii_ttl = ttl, fii_ttl
+        self.regime_cfg = regime_cfg or {}
+        self._lock = threading.Lock()
+        self._cache: Optional[tuple] = None
+        self._fii: Optional[tuple] = None
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            if self._cache and time.monotonic() - self._cache[0] < self.ttl:
+                return self._cache[1]
+            ctx: dict = {"updated": datetime.now(IST).isoformat(timespec="seconds"), "errors": {}}
+            try:
+                ctx["options"] = options_block(self._chain().chain("", 10))
+            except Exception as exc:
+                ctx["errors"]["options"] = str(exc)
+            ctx["fii_dii"] = self._fii_dii(ctx)
+            try:
+                ctx["nifty"] = self._nifty((ctx.get("options") or {}).get("vix"))
+            except Exception as exc:
+                ctx["errors"]["nifty"] = str(exc)
+            if self._openbb is not None:
+                try:
+                    ctx["openbb"] = self._openbb.market_context()
+                except Exception as exc:
+                    ctx["errors"]["openbb"] = str(exc)
+            ctx["bias"] = bias(ctx)
+            self._cache = (time.monotonic(), ctx)
+            return ctx
+
+    def _fii_dii(self, ctx: dict) -> List[dict]:
+        if self._fii and time.monotonic() - self._fii[0] < (self.fii_ttl if self._fii[1] else 300):
+            data = self._fii[1]
+        else:
+            try:
+                data = self._fii_fetch()
+            except Exception as exc:
+                logger.info("FII/DII fetch failed: %s", exc)
+                data = []
+                ctx["errors"]["fii_dii"] = f"NSE unavailable ({type(exc).__name__})"
+            self._fii = (time.monotonic(), data)
+        if not data and "fii_dii" not in ctx["errors"]:
+            ctx["errors"]["fii_dii"] = "NSE returned no data"
+        return data
+
+    def _nifty(self, vix: Optional[float]) -> dict:
+        df = self._client().get_ohlcv(NIFTY_SPOT, "5minute", days=7)
+        if df is None or df.empty:
+            raise RuntimeError("No NIFTY candles from Fyers")
+        df = to_ist_naive(df)
+        days = sorted(set(df.index.date))
+        out = {"last": round(float(df["close"].iloc[-1]), 2), "regime": regime_mod.classify(df, vix, **self.regime_cfg)}
+        # Pivots for today's session come from the last complete day before today.
+        today_ist = datetime.now(IST).date()
+        complete = [d for d in days if d < today_ist]
+        if complete:
+            prev_day = complete[-1]
+            prev = df[df.index.date == prev_day]
+            out["prev"] = {"date": str(prev_day), "high": float(prev["high"].max()), "low": float(prev["low"].min()),
+                           "close": float(prev["close"].iloc[-1])}
+            out["pivots"] = cpr(out["prev"]["high"], out["prev"]["low"], out["prev"]["close"])
+            today = df[df.index.date == today_ist]
+            if not today.empty:
+                out["gap_pts"] = round(float(today["open"].iloc[0]) - out["prev"]["close"], 2)
+        return out

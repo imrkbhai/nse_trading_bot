@@ -1,0 +1,26 @@
+//@version=6
+indicator("EMA Cross + VWAP", overlay=true)
+
+fastLen  = input.int(9, "Fast EMA", minval=1)
+slowLen  = input.int(21, "Slow EMA", minval=1)
+showVwap = input.bool(true, "Show VWAP (needs volume)")
+
+fast = ta.ema(close, fastLen)
+slow = ta.ema(close, slowLen)
+vwap = ta.vwap(hlc3)
+
+plot(fast, "Fast EMA", color.orange, 2)
+plot(slow, "Slow EMA", color.aqua, 2)
+plot(showVwap ? vwap : na, "VWAP", color.fuchsia, 2)
+
+// When there is no volume (spot forex), VWAP is undefined; fall back to price alone.
+aboveVwap = na(vwap) or close > vwap
+belowVwap = na(vwap) or close < vwap
+bull = ta.crossover(fast, slow) and aboveVwap
+bear = ta.crossunder(fast, slow) and belowVwap
+
+plotshape(bull, "Bullish cross", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(bear, "Bearish cross", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+alertcondition(bull, "Bullish EMA cross", "Fast EMA crossed above slow EMA")
+alertcondition(bear, "Bearish EMA cross", "Fast EMA crossed below slow EMA")

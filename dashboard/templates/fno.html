@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIFTY FNO Dashboard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root {
+    --bg:      #0b0c10;
+    --card-bg: #13151a;
+    --border:  #2a2d35;
+    --green:   #00e676;
+    --red:     #ff5252;
+    --yellow:  #ffd740;
+    --cyan:    #00e5ff;
+    --purple:  #ea80fc;
+    --orange:  #ffab40;
+  }
+  body { background: var(--bg); color: #e0e0e0; font-family: 'Segoe UI', sans-serif; }
+
+  /* ── Signals table ───────────────────────────────── */
+  .sig-table th { background: #161820; font-size: .75rem; color: #888; white-space: nowrap; }
+  .sig-table td { font-size: .80rem; white-space: nowrap; vertical-align: middle; }
+  .sig-table tr:nth-child(even) td { background: #0f1015; }
+  .dim { color: #8b949e; }
+
+  .badge-buy-ce  { background: #1b3d29; color: var(--green); border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+  .badge-buy-pe  { background: #3d1b1b; color: var(--red);   border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+  .badge-t1      { background: #1a2e3d; color: var(--cyan);  border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+  .badge-t2      { background: #1a3030; color: #00ffcc;      border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+  .badge-sl      { background: #3d1b1b; color: #ff8a80;      border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+  .badge-straddle{ background: #2d2600; color: var(--yellow); border-radius: 4px; padding: 2px 7px; font-size: .73rem; }
+
+  .status-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .status-dot.online  { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .status-dot.offline { background: var(--yellow); }
+  .empty-state { color: #444; text-align: center; padding: 40px; font-size: .9rem; }
+  .navbar-brand { font-weight: 700; font-size: 1.1rem; }
+  .section-title { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; color: #666; margin-bottom: 8px; }
+  .vwap-above { color: var(--green); }
+  .vwap-below { color: var(--red); }
+
+  /* Flash animation for new signal */
+  @keyframes flash { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .new-signal { animation: flash .6s 3; }
+
+  /* ── Option chain ───────────────────────────────────────────── */
+  .oc-panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .oc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .oc-spot { font-weight: 700; font-size: 1.05rem; }
+  .oc-exp { background: transparent; border: 1px solid transparent; color: #aaa; border-radius: 16px; padding: 3px 12px; font-size: .8rem; }
+  .oc-exp:hover { border-color: var(--border); color: #fff; }
+  .oc-exp.active { background: #1c2b4a; color: #fff; border-color: #2c4a80; }
+  .oc-exp sup { color: #64b5f6; font-size: .6rem; margin-left: 2px; }
+  .oc-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .oc-table th { font-size: .72rem; color: #888; font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .oc-table td { font-size: .86rem; padding: 9px 10px; position: relative; border-bottom: 1px solid #1a1c22; }
+  .oc-table .num, .oc-table .pe-col, .oc-table .strike { text-align: center; }
+  .oc-table .strike { font-weight: 700; width: 12%; }
+  .oc-table .pct { font-size: .74rem; }
+  .oc-table .itm-ce { background: rgba(255, 171, 64, .06); } .oc-table .itm-pe { background: rgba(255, 171, 64, .06); }
+  .oc-table tr.atm td { background: #1a1d26; }
+  .oc-table tr.atm .strike span { background: #d8d8d8; color: #111; border-radius: 4px; padding: 3px 10px; }
+  .oc-bar { position: absolute; bottom: 0; height: 2px; border-radius: 2px; }
+  .oc-bar.ce { right: 0; background: var(--red); } .oc-bar.pe { left: 0; background: var(--green); }
+  .oc-up { color: var(--green); } .oc-dn { color: var(--red); }
+  .oc-spotline td { padding: 0; height: 0; border-bottom: 2px dashed var(--yellow); }
+  .oc-foot { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; padding: 10px 6px; border-top: 1px solid var(--border); }
+  .oc-foot .k { font-size: .7rem; color: #888; } .oc-foot .v { font-weight: 700; }
+  .oc-table td.oc-traded { box-shadow: inset 0 0 0 2px var(--cyan); font-weight: 700; }
+  .oc-tag { font-size: .58rem; color: var(--cyan); margin-left: 4px; letter-spacing: .05em; }
+  .oc-exp .oc-dot { color: var(--cyan); margin-left: 3px; }
+  .oc-chart-link { background: none; border: 0; color: inherit; font: inherit; padding: 2px 4px; cursor: pointer; border-radius: 4px; }
+  .oc-chart-link:hover, .oc-chart-link:focus-visible { color: var(--cyan); background: rgba(0,229,255,.1); outline: none; }
+  #optionChartPanel { padding: 12px 14px; border-bottom: 1px solid var(--border); background: #101218; }
+  #optionChart { height: 340px; }
+  .oc-chart-status { color: #8b949e; font-size: .78rem; }
+  .oc-chart-legend { display: flex; flex-wrap: wrap; gap: 12px; color: #c9d1d9; font-size: .75rem; }
+  .oc-chart-legend span { white-space: nowrap; }
+  .oc-chart-legend i { display: inline-block; width: 10px; height: 2px; margin: 0 4px 3px 0; }
+
+  /* ── Now bar ─────────────────────────────────────────────────── */
+  .now-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 14px; font-size: .84rem;
+             background: var(--card-bg); border: 1px solid var(--border); border-left: 4px solid #444; border-radius: 10px; }
+  .now-bar.open-ce { border-left-color: var(--green); } .now-bar.open-pe { border-left-color: var(--red); }
+  .now-bar.open-ce.open-pe { border-left-color: var(--cyan); }
+  .now-trade { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .now-today { margin-left: auto; white-space: nowrap; }
+  @media (max-width: 768px) { .oc-hide-sm { display: none; } .oc-foot { grid-template-columns: repeat(3, 1fr); } }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+
+<!-- ── Navbar ──────────────────────────────────────────────────────────── -->
+<nav class="navbar navbar-dark px-3 py-2" style="background:#0e0f14;border-bottom:1px solid #1e2028">
+  <span class="navbar-brand">
+    <i class="bi bi-graph-up-arrow me-2" style="color:var(--cyan)"></i>NIFTY FNO Dashboard
+  </span>
+  <div class="d-flex align-items-center gap-3">
+    <button class="btn btn-sm btn-outline-success" onclick="forceScan()" title="Run scan now">
+      <i class="bi bi-search"></i> Scan Now
+    </button>
+    <button class="btn btn-sm btn-outline-secondary" onclick="refreshFno()" title="Reload status & signals">
+      <i class="bi bi-arrow-clockwise"></i> Refresh
+    </button>
+    <a href="/api/signals/export.csv?source=fno&range=30d" class="btn btn-sm btn-outline-secondary" title="Download FNO signals and outcomes (30 days)"><i class="bi bi-download"></i> CSV</a>
+    <span>
+      <span class="status-dot offline" id="statusDot"></span>
+      <span class="small ms-1" id="statusText">Connecting…</span>
+    </span>
+  </div>
+</nav>
+
+<div class="container-fluid px-3 pt-3">
+
+  <!-- ── Now: open trade + today's result ────────────────────────────────────────── -->
+  <div class="now-bar mb-3" id="nowBar"><span class="dim">Loading…</span></div>
+
+  <!-- ── Kronos AI forecast (github.com/shiyu-coder/Kronos) ────────────────────────── -->
+  {% set kronos_symbols = [["NSE:NIFTY50-INDEX", "NIFTY 50"], ["NSE:NIFTYBANK-INDEX", "BANK NIFTY"], ["NSE:FINNIFTY-INDEX", "FIN NIFTY"], ["BSE:SENSEX-INDEX", "SENSEX"]] %}
+  {% set kronos_default = "NSE:NIFTY50-INDEX" %}
+  {% include "_kronos_bar.html" %}
+
+  <!-- ── Option Chain (ATM ± 5) ────────────────────────────────────────────── -->
+  <div class="mb-3">
+    <div class="section-title">Option Chain · ATM ± 5 strikes <span id="ocTraded" style="color:var(--cyan);text-transform:none;letter-spacing:0"></span></div>
+    <div class="oc-panel">
+      <div class="oc-head">
+        <span class="oc-spot">NIFTY 50 <span id="ocSpot" style="color:var(--yellow)">—</span>
+          <span id="ocSpotChg" class="small"></span></span>
+        <span class="d-flex flex-wrap gap-1 ms-2" id="ocExpiries"></span>
+        <span class="ms-auto small dim" id="ocUpdated">Loading…</span>
+      </div>
+      <div id="optionChartPanel" hidden>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <strong id="optionChartTitle">Option chart</strong>
+          <span class="oc-chart-status" id="optionChartStatus"></span>
+          <div class="oc-chart-legend">
+            <span><i style="background:#ffd740"></i>VWAP</span>
+            <span><i style="background:#ea80fc"></i>EMA 20</span>
+          </div>
+          <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Option chart timeframe">
+            <button type="button" class="btn btn-outline-secondary" data-option-chart-res="1">1m</button>
+            <button type="button" class="btn btn-outline-secondary" data-option-chart-res="3">3m</button>
+            <button type="button" class="btn btn-outline-secondary active" data-option-chart-res="5">5m</button>
+            <button type="button" class="btn btn-outline-secondary" data-option-chart-res="15">15m</button>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="closeOptionChart" aria-label="Close option chart">Close</button>
+        </div>
+        <div id="optionChart"></div>
+      </div>
+      <div class="table-responsive">
+        <table class="oc-table">
+          <thead><tr>
+            <th class="num">Chg in OI (L)</th><th class="num">OI (lakhs)</th><th class="num">Call LTP</th>
+            <th class="strike">Strike</th>
+            <th class="pe-col">Put LTP</th><th class="pe-col">OI (lakhs)</th><th class="pe-col">Chg in OI (L)</th>
+          </tr></thead>
+          <tbody id="ocBody"><tr><td colspan="7" class="empty-state">Loading option chain…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="oc-foot">
+        <div><div class="k">PCR</div><div class="v" id="ocPcr">—</div></div>
+        <div><div class="k">Max Pain</div><div class="v" id="ocMaxPain">—</div></div>
+        <div><div class="k">India VIX</div><div class="v" id="ocVix">—</div></div>
+        <div title="Sum over ATM ± 10 strikes"><div class="k">Total Call OI (L)</div><div class="v" id="ocCallOi" style="color:var(--red)">—</div></div>
+        <div title="Sum over ATM ± 10 strikes"><div class="k">Total Put OI (L)</div><div class="v" id="ocPutOi" style="color:var(--green)">—</div></div>
+        <div title="Sum over ATM ± 10 strikes"><div class="k">Call OI Chg (L)</div><div class="v" id="ocCallChg">—</div></div>
+        <div title="Sum over ATM ± 10 strikes"><div class="k">Put OI Chg (L)</div><div class="v" id="ocPutChg">—</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Signals Table ───────────────────────────────────────────────── -->
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+    <div class="d-flex align-items-center gap-2">
+      <div class="section-title mb-0">Signals <span class="dim" id="sigCount"></span></div>
+      <div class="btn-group btn-group-sm" role="group">
+        <button class="btn btn-outline-info" id="tabLive" onclick="setTab('live')" title="Today's trades, refreshed every minute (09:15–15:15 IST)">● Live</button>
+        <button class="btn btn-outline-warning" id="tabCustom" onclick="setTab('custom')" title="Trades for a date range">Custom</button>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-1 d-none" id="customControls" style="font-size:.78rem">
+      <span class="dim">From</span>
+      <input type="date" id="replayFrom" class="form-control form-control-sm bg-dark text-light border-secondary" style="width:auto">
+      <span class="dim">to</span>
+      <input type="date" id="replayTo" class="form-control form-control-sm bg-dark text-light border-secondary" style="width:auto">
+      <select id="replaySource" class="form-select form-select-sm bg-dark text-light border-secondary" style="width:auto"
+              title="Where the candles come from. TradingView doesn't use your Fyers daily request limit.">
+        <option value="tv" selected>TradingView data</option>
+        <option value="fyers">Fyers data</option>
+      </select>
+      <button class="btn btn-sm btn-outline-warning" id="replayBtn" onclick="runReplay()"><i class="bi bi-play-fill"></i> Show</button>
+    </div>
+  </div>
+  <div id="replayInfo" class="dim mb-1" style="font-size:.75rem"></div>
+  <div id="sigStats" class="d-flex flex-wrap gap-3 mb-1" style="font-size:.78rem"></div>
+  <div class="table-responsive" style="max-height:380px;overflow-y:auto;">
+    <table class="table table-dark table-borderless sig-table mb-0">
+      <thead>
+        <tr>
+          <th>Time</th><th>Trade</th><th>Entry ₹</th><th>Price vs VWAP</th>
+          <th>SL ₹</th><th>TP1</th><th>TP2</th>
+          <th>Status</th><th>Reason</th>
+        </tr>
+      </thead>
+      <tbody id="sigBody">
+        <tr id="emptyRow">
+          <td colspan="9">
+            <div class="empty-state"><i class="bi bi-hourglass-split d-block mb-2" style="font-size:2rem"></i>Loading…</div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- container -->
+
+<!-- ── Toast ───────────────────────────────────────────────────────────── -->
+<div class="position-fixed top-0 end-0 p-3" style="z-index:9999" id="toastArea"></div>
+
+<script>
+// ── Helpers ──────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const fmt = v => (v == null || v === 0 || v === '') ? '—' : (+v).toFixed(2);
+
+// Extract "24100 CE" from a Fyers weekly symbol like "NSE:NIFTY2670724100CE".
+// Weekly prefix (YY+M+DD) is always 5 chars after "NIFTY".
+function strikeFromSymbol(sym) {
+  if (!sym) return '';
+  const m = sym.match(/NIFTY(.+?)(CE|PE)$/);
+  if (!m) return '';
+  const strike = m[1].slice(5);   // drop 5-char weekly prefix
+  return strike ? strike + ' ' + m[2] : '';
+}
+
+function toast(msg, type='success') {
+  const el = document.createElement('div');
+  el.className = `alert alert-${type} py-2 px-3 shadow`;
+  el.style.cssText = 'min-width:240px;font-size:.82rem;';
+  el.textContent = msg;
+  $('toastArea').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+function typeBadge(t) {
+  const m = {
+    BUY_CE: '<span class="badge-buy-ce">▲ BUY CE</span>',
+    BUY_PE: '<span class="badge-buy-pe">▲ BUY PE</span>',
+    CE_T1:  '<span class="badge-t1">CE T1 HIT</span>',
+    CE_T2:  '<span class="badge-t2">CE T2 HIT</span>',
+    CE_SL:  '<span class="badge-sl">CE SL ✗</span>',
+    PE_T1:  '<span class="badge-t1">PE T1 HIT</span>',
+    PE_T2:  '<span class="badge-t2">PE T2 HIT</span>',
+    PE_SL:  '<span class="badge-sl">PE SL ✗</span>',
+    STRADDLE_SL: '<span class="badge-straddle">STRADDLE SL</span>',
+  };
+  return m[t] || `<span class="badge bg-secondary">${t}</span>`;
+}
+
+// ── Signals: one row per CE/PE trade; T1/T2/SL events update that row ───────
+let trades = [];
+let liveStatus = null;
+let replayMode = false;
+const EVENT_RANK = { BUY: 0, T1: 1, T2: 2, SL: 3, EXIT: 3 };
+const exitOf = t => t.t2 || t.sl;
+const sigKind = st => (st || '').startsWith('BUY_') ? 'BUY' : (st || '').split('_')[1];
+const sigSide = st => /^(BUY_)?CE/.test(st || '') ? 'CE' : /^(BUY_)?PE/.test(st || '') ? 'PE' : '';
+const sigDay = d => (d.time || '').substring(0, 10);
+const sigHm = d => (d.time || '').substring(11, 16);
+const pnlSpan = v => v == null || isNaN(v) ? '' : `<b style="color:var(${v >= 0 ? '--green' : '--red'})">${v >= 0 ? '+' : ''}${(+v).toFixed(2)}</b>`;
+
+function sortSignals(list) {
+  return list.slice().sort((a, b) => (a.time || '').localeCompare(b.time || '') ||
+    (EVENT_RANK[sigKind(a.signal_type)] ?? 9) - (EVENT_RANK[sigKind(b.signal_type)] ?? 9));
+}
+
+function addSignal(d) {
+  const st = d.signal_type || '', side = sigSide(st), kind = sigKind(st);
+  if (!side) return;   // straddle alerts aren't CE/PE trades
+  if (kind === 'BUY') {
+    const empty = $('emptyRow');
+    if (empty) empty.remove();
+    const t = { side, entry: d, t1: null, t2: null, sl: null, el: document.createElement('tr') };
+    t.el.className = 'new-signal';
+    trades.push(t);
+    $('sigBody').insertBefore(t.el, $('sigBody').firstChild);
+    $('sigCount').textContent = `(${trades.length})`;
+    renderTrade(t);
+    return;
+  }
+  const t = [...trades].reverse().find(x => x.side === side && sigDay(x.entry) === sigDay(d) && !exitOf(x));
+  if (!t) return;
+  t[kind.toLowerCase()] = d;
+  renderTrade(t);
+}
+
+function renderTrade(t) {
+  const e = t.entry, k = t.side === 'CE' ? 'ce' : 'pe';
+  const entry = e[`${k}_price`], vwap = e[`${k}_vwap`];
+  const tp1 = e[`${k}_target1`], tp2 = e[`${k}_target2`];
+  const slInit = e.sl_price;
+  const strike = strikeFromSymbol(e[`${k}_symbol`]);
+  const open = !exitOf(t);
+  const live = open && !replayMode && liveStatus && liveStatus.session === sigDay(e) &&
+    liveStatus[`${k}_symbol`] === e[`${k}_symbol`] && liveStatus[`${k}_price`] != null;
+
+  const vsVwap = (p, v, label) => {
+    const up = p > v;
+    return `<div style="color:var(${up ? '--green' : '--red'})">${label}${up ? '✓' : '✗'} ${fmt(p)} ${up ? '>' : '<'} ${fmt(v)}</div>`;
+  };
+  let vwapCell = vsVwap(entry, vwap, '');
+  if (live) vwapCell += vsVwap(liveStatus[`${k}_price`], liveStatus[`${k}_vwap`], '<span class="dim">now</span> ');
+
+  const slCell = fmt(slInit);
+  const booked = t.t1 ? (t.t1.booked_pct || 0) / 100 : 0;
+  const hit = ev => ev ? ` <span style="color:var(--green)">✓ ${sigHm(ev)}</span>` : '';
+  const t1Note = t.t1 ? `<div class="dim" style="font-size:.7rem">${(booked * 100).toFixed(0)}% booked</div>` : '';
+
+  let status;
+  if (t.t2) {
+    status = `<span class="badge-t2">T2 EXIT</span> ${sigHm(t.t2)} @ ${fmt(t.t2.exit_price || tp2)} ${pnlSpan(t.t2.pnl_pts)}`;
+  } else if (t.sl) {
+    status = `<span class="badge-sl">SL EXIT</span> ${sigHm(t.sl)} @ ${fmt(t.sl.exit_price)} ${pnlSpan(t.sl.pnl_pts)}`;
+  } else if (sigDay(e) < istNow().day) {
+    status = '<span class="dim">No exit by close</span>' + (t.t1 ? ` ${pnlSpan(t.t1.pnl_pts)} <span class="dim">booked</span>` : '');
+  } else {
+    status = `<span class="badge-buy-${k}">OPEN</span>` + (t.t1 ? ' <span class="dim">T1 booked</span>' : '');
+    const now = live ? liveStatus[`${k}_price`] : null;
+    if (now != null) status += `<div>now ${fmt(now)} ${pnlSpan(booked * (tp1 - entry) + (1 - booked) * (now - entry))}</div>`;
+  }
+
+  const exitEv = exitOf(t);
+  const reason = (e.reasons || []).join(' · ') + (exitEv ? `<div style="color:var(--orange)">${(exitEv.reasons || [])[0] || ''}</div>` : '');
+
+  t.el.innerHTML = `
+    <td style="white-space:nowrap;color:#c9d1d9">${replayMode ? ocDate(sigDay(e).split('-').reverse().join('-')) + ' ' : ''}${sigHm(e)}</td>
+    <td style="white-space:nowrap">${typeBadge('BUY_' + t.side)}${strike ? ` <span style="font-size:.72rem;color:#c9d1d9">${ocEsc(strike)}</span>` : ''}</td>
+    <td style="color:var(${k === 'ce' ? '--green' : '--red'})">${fmt(entry)}</td>
+    <td style="white-space:nowrap">${vwapCell}</td>
+    <td style="color:var(--orange);white-space:nowrap">${slCell}</td>
+    <td style="color:var(--cyan);white-space:nowrap">${fmt(tp1)}${hit(t.t1)}${t1Note}</td>
+    <td style="color:#00ffcc;white-space:nowrap">${fmt(tp2)}${hit(t.t2)}</td>
+    <td style="white-space:nowrap">${status}</td>
+    <td style="white-space:normal;font-size:.73rem;color:#9aa4b2"><div style="min-width:280px;max-width:360px">${reason}</div></td>`;
+}
+
+function showSignals(list) {
+  clearTable();
+  sortSignals(list).forEach(addSignal);
+  renderStats();
+}
+
+// ── Performance summary of the trades on screen (premium points per unit) ─────
+function renderStats() {
+  const closed = trades.map(exitOf).filter(Boolean).map(ev => ev.pnl_pts).filter(v => v != null);
+  const open = trades.length - closed.length;
+  if (!trades.length) { $('sigStats').innerHTML = ''; return; }
+  const wins = closed.filter(v => v > 0), losses = closed.filter(v => v < 0);
+  const sum = a => a.reduce((s, v) => s + v, 0);
+  const net = sum(closed), grossLoss = -sum(losses);
+  let peak = 0, run = 0, maxDd = 0;
+  closed.forEach(v => { run += v; peak = Math.max(peak, run); maxDd = Math.max(maxDd, peak - run); });
+  const item = (k, v, color) => `<span><span class="dim">${k}</span> <b style="color:${color || '#e0e0e0'}">${v}</b></span>`;
+  const signed = v => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+  $('sigStats').innerHTML = [
+    item('Trades', `${trades.length}${open ? ` (${open} open)` : ''}`),
+    item('Win rate', closed.length ? `${(wins.length / closed.length * 100).toFixed(0)}% (${wins.length}W / ${losses.length}L)` : '—'),
+    item('Net', signed(net) + ' pts', net >= 0 ? 'var(--green)' : 'var(--red)'),
+    item('Avg win', wins.length ? signed(sum(wins) / wins.length) : '—', 'var(--green)'),
+    item('Avg loss', losses.length ? signed(sum(losses) / losses.length) : '—', 'var(--red)'),
+    item('Profit factor', grossLoss ? (sum(wins) / grossLoss).toFixed(2) : (wins.length ? '∞' : '—')),
+    item('Max drawdown', maxDd ? `−${maxDd.toFixed(2)} pts` : '0', 'var(--orange)'),
+  ].join('');
+}
+
+// ── Live engine status: refreshes open trades' "now" price and P&L ─────────────
+function updateTradeStatus(s) {
+  if (!s) return;
+  liveStatus = s;
+  if (!replayMode) trades.filter(t => !exitOf(t)).forEach(renderTrade);
+  syncChainToTraded();
+  renderNowBar();
+}
+
+// ── SSE ───────────────────────────────────────────────────────────────────
+function connectSSE() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = e => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'signal') {
+        const d = msg.data;
+        // Only show FNO signals (those that have ce_price or are from FNO scanner)
+        if (!replayMode && (d.ce_price != null || d.pe_price != null)) {
+          loadLive(true);
+          const st = d.signal_type || d.signal;
+          toast(st + ': ' + (d.symbol || ''), st.includes('SL') ? 'danger' : 'success');
+        }
+      }
+      if (msg.type === 'status' || msg.type === 'init') {
+        const running = msg.running ?? (msg.status && msg.status.running);
+        $('statusDot').className  = 'status-dot ' + (running ? 'online' : 'offline');
+        $('statusText').textContent = running ? 'Scanning…' : 'Idle';
+      }
+    } catch(_) {}
+  };
+  es.onerror = () => { $('statusDot').className = 'status-dot offline'; };
+}
+
+// ── Poll /api/fno/status every 5 s ───────────────────────────────────────
+function pollFnoStatus() {
+  fetch('/api/fno/status')
+    .then(r => r.json())
+    .then(d => updateTradeStatus(d.status))
+    .catch(() => {});
+}
+
+// ── Force scan ────────────────────────────────────────────────────────────
+function forceScan() {
+  fetch('/api/scan/now', {method: 'POST'})
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok) toast('FNO scan started!', 'success');
+      else toast('Error: ' + (d.error || 'unknown'), 'danger');
+    });
+}
+
+// ── Signals tabs: Live (today, IST) and Custom (date range) ───────────────────
+const SESSION_START = 9 * 60 + 15, SESSION_END = 15 * 60 + 15, REFRESH_END = 15 * 60 + 35;
+let tab = 'live';
+let reqId = 0;
+
+function istNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short',
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, mins: (+p.hour % 24) * 60 + +p.minute,
+           weekday: p.weekday !== 'Sat' && p.weekday !== 'Sun' };
+}
+const inSession = (n = istNow()) => n.weekday && n.mins >= SESSION_START && n.mins < SESSION_END;
+
+(function initCustomDates() {
+  const n = istNow(), d = new Date(n.day + 'T00:00:00');
+  if (!(n.weekday && n.mins >= SESSION_START)) {
+    do { d.setDate(d.getDate() - 1); } while (d.getDay() === 0 || d.getDay() === 6);
+  }
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  for (const id of ['replayFrom', 'replayTo']) { $(id).max = n.day; $(id).value = day; }
+})();
+
+function setTab(name) {
+  tab = name;
+  replayMode = name === 'custom';
+  $('tabLive').classList.toggle('active', name === 'live');
+  $('tabCustom').classList.toggle('active', name === 'custom');
+  $('customControls').classList.toggle('d-none', name !== 'custom');
+  clearTable();
+  $('replayInfo').innerHTML = '';
+  if (name === 'live') loadLive(); else runReplay();
+}
+
+function replaySummary(day) {
+  const when = ocDate(day.date.split('-').reverse().join('-'));
+  if (day.error) return `<div><b>${ocEsc(when)}</b> — <span class="text-danger">${ocEsc(day.error)}</span></div>`;
+  const entries = day.signals.filter(s => (s.signal_type || '').startsWith('BUY_')).length;
+  return `<div><b>${ocEsc(when)}</b> — ${day.expiry_day ? 'expiry day → ' : ''}expiry ${ocEsc(ocDate(day.expiry.split('-').reverse().join('-')))}` +
+    ` · ATM ${day.atm} · ${ocEsc(strikeFromSymbol(day.ce_symbol))} / ${ocEsc(strikeFromSymbol(day.pe_symbol))}` +
+    ` · ${entries} entr${entries === 1 ? 'y' : 'ies'}, ${day.signals.length} signal(s) over ${day.bars} bars</div>`;
+}
+
+function loadDays(from, to, quiet, source = 'fyers') {
+  const id = ++reqId, forTab = tab;
+  if (!quiet) $('replayInfo').textContent = 'Loading ' + (from === to ? from : `${from} → ${to}`) + ' …';
+  return fetch(`/api/fno/replay?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&source=${encodeURIComponent(source)}`)
+    .then(r => r.json().then(b => ({ ok: r.ok, b })))
+    .then(({ ok, b }) => {
+      if (id !== reqId || forTab !== tab) return;   // superseded by a newer request or tab switch
+      if (!ok) { $('replayInfo').innerHTML = `<span class="text-danger">${ocEsc(b.error || 'Could not load signals')}</span>`; return; }
+      showSignals(b.days.flatMap(day => day.signals));
+      const live = forTab === 'live';
+      if (live) { todayStats = summarize(trades); renderNowBar(); }
+      $('replayInfo').innerHTML = (live ? '<div style="color:var(--cyan)">● Live — today, refreshed every minute</div>' : '') +
+        (b.days.map(replaySummary).join('') || (live ? 'No trading session today' : 'No trading days in range'));
+      if (!trades.length) $('sigBody').innerHTML = `<tr id="emptyRow"><td colspan="9"><div class="empty-state">${live ? 'No trades yet today' : 'No trades in the selected dates'}</div></td></tr>`;
+    })
+    .catch(() => { if (id === reqId) $('replayInfo').innerHTML = '<span class="text-danger">Could not load signals</span>'; });
+}
+
+function loadLive(quiet) {
+  if (tab !== 'live') return Promise.resolve();
+  const d = istNow().day;
+  return loadDays(d, d, quiet);
+}
+
+function runReplay() {
+  const from = $('replayFrom').value, to = $('replayTo').value || from;
+  if (!from) { toast('Pick a from date', 'warning'); return; }
+  if (to < from) { toast('"to" must be on or after "from"', 'warning'); return; }
+  $('replayBtn').disabled = true;
+  loadDays(from, to, false, $('replaySource').value).finally(() => { $('replayBtn').disabled = false; });
+}
+
+function refreshFno() {
+  pollFnoStatus();
+  (tab === 'live' ? loadLive() : runReplay());
+  toast('Dashboard refreshed', 'success');
+}
+
+// Switch to Live when the session opens; refresh Live every minute while the market is open.
+let wasInSession = inSession();
+setInterval(() => {
+  const n = istNow(), now = inSession(n);
+  if (now && !wasInSession && tab !== 'live') setTab('live');
+  else if (tab === 'live' && n.weekday && n.mins >= SESSION_START && n.mins <= REFRESH_END) loadLive(true);
+  wasInSession = now;
+}, 60000);
+
+function clearTable() {
+  $('sigBody').innerHTML =
+    '<tr id="emptyRow"><td colspan="10"><div class="empty-state"><i class="bi bi-hourglass-split d-block mb-2" style="font-size:2rem"></i>Loading…</div></td></tr>';
+  $('sigCount').textContent = '';
+  $('sigStats').innerHTML = '';
+  trades = [];
+}
+
+// ── Option chain (ATM ± 5) ─────────────────────────────────────────────────────────
+let ocExpiry = '';let ocUserPicked = false;     // once the user picks an expiry, stop following the traded one
+let ocExpiryList = [];
+let ocLtp = {};               // "25000CE" -> LTP, for the expiry on screen
+let todayStats = null;
+let optionChart = null, optionChartSeries = null, optionVwapSeries = null;
+let optionEma20Series = null, selectedOptionSymbol = '', optionChartResolution = '5';
+const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+
+// Fyers NIFTY option symbol -> {kind, strike, date 'dd-mm-yyyy' (weekly) | month 'mm-yyyy' (monthly)}
+function parseOption(sym) {
+  let m = String(sym || '').match(/^NSE:NIFTY(\d\d)([1-9OND])(\d\d)(\d+)(CE|PE)$/);
+  if (m) {
+    const mon = { O: 10, N: 11, D: 12 }[m[2]] || +m[2];
+    return { kind: m[5], strike: +m[4], date: `${m[3]}-${String(mon).padStart(2, '0')}-20${m[1]}` };
+  }
+  m = String(sym || '').match(/^NSE:NIFTY(\d\d)([A-Z]{3})(\d+)(CE|PE)$/);
+  if (m && MONTHS.includes(m[2])) {
+    return { kind: m[4], strike: +m[3], month: `${String(MONTHS.indexOf(m[2]) + 1).padStart(2, '0')}-20${m[1]}` };
+  }
+  return null;
+}
+const onExpiry = (opt, e) => !!opt && !!e && (opt.date ? e.date === opt.date : e.monthly && e.date.endsWith(opt.month));
+
+function tradedLegs() {
+  const s = liveStatus;
+  if (!s || s.session !== istNow().day) return [];
+  return [parseOption(s.ce_symbol), parseOption(s.pe_symbol)].filter(Boolean);
+}
+
+function tradedExpiryTs() {
+  const legs = tradedLegs();
+  const e = legs.length && ocExpiryList.find(x => onExpiry(legs[0], x));
+  return e ? e.ts : '';
+}
+
+function syncChainToTraded() {
+  const ts = tradedExpiryTs();
+  const legs = tradedLegs();
+  $('ocTraded').textContent = legs.length
+    ? '· trading ' + legs.map(l => `${l.strike} ${l.kind}`).join(' / ') +
+      (ts ? ' · ' + ocDate(ocExpiryList.find(x => x.ts === ts).date) + ' expiry' : '')
+    : '';
+  if (!ocUserPicked && ts && ts !== ocExpiry) {
+    ocExpiry = ts;
+    loadChain();
+  }
+}
+
+// ── Now bar ──────────────────────────────────────────────────────────────────────
+function summarize(list) {
+  const closed = list.map(exitOf).filter(Boolean).map(ev => ev.pnl_pts).filter(v => v != null);
+  return { count: list.length, wins: closed.filter(v => v > 0).length, losses: closed.filter(v => v < 0).length,
+           net: closed.reduce((a, v) => a + v, 0) };
+}
+
+function renderNowBar() {
+  const s = liveStatus, n = istNow();
+  const today = s && s.session === n.day;
+  const parts = [], classes = [];
+  for (const k of ['ce', 'pe']) {
+    if (!today || !s[`in_${k}_trade`]) continue;
+    const opt = parseOption(s[`${k}_symbol`]) || {};
+    const entry = s[`${k}_entry`], sl = s[`${k}_sl`], t1Done = s[`${k}_t1_done`];
+    const target = t1Done ? s[`${k}_target2`] : s[`${k}_target1`];
+    const now = ocLtp[`${opt.strike}${opt.kind}`] ?? s[`${k}_price`];
+    const booked = t1Done ? (s.t1_book_pct || 50) / 100 : 0;
+    const pnl = now == null ? null : booked * (s[`${k}_target1`] - entry) + (1 - booked) * (now - entry);
+    classes.push(`open-${k}`);
+    parts.push(`<span class="now-trade">${typeBadge('BUY_' + k.toUpperCase())}
+      <b>${opt.strike || ''} ${opt.kind || ''}</b>
+      <span><span class="dim">entry</span> ${fmt(entry)} <span class="dim">→ now</span> <b>${fmt(now)}</b> ${pnlSpan(pnl)}</span>
+      <span style="color:var(--orange)"><span class="dim">SL</span> ${fmt(sl)}${now != null ? ` <span class="dim">(${fmt(now - sl)} away)</span>` : ''}</span>
+      <span style="color:var(--cyan)"><span class="dim">${t1Done ? 'TP2' : 'TP1'}</span> ${fmt(target)}${now != null ? ` <span class="dim">(${fmt(Math.max(0, target - now))} to go)</span>` : ''}</span>
+      ${t1Done ? `<span class="dim">T1 ✓ ${(booked * 100).toFixed(0)}% booked, original SL unchanged</span>` : ''}</span>`);
+  }
+  if (!parts.length) {
+    const legs = today ? tradedLegs() : [];
+    parts.push(`<span class="dim">${!n.weekday || n.mins >= SESSION_END + 15 || n.mins < SESSION_START - 15 ? 'Market closed — no open trade'
+      : 'No open trade' + (legs.length ? ' · watching ' + legs.map(l => `${l.strike} ${l.kind}`).join(' / ') : '')}</span>`);
+  }
+  const t = todayStats;
+  const todayHtml = t ? `<span class="now-today"><span class="dim">Today</span> ${t.count} trade${t.count === 1 ? '' : 's'}` +
+    (t.wins + t.losses ? ` · ${t.wins}W / ${t.losses}L` : '') + ` · <span class="dim">net</span> ${pnlSpan(t.net) || '0.00'} pts</span>` : '';
+  $('nowBar').className = 'now-bar mb-3 ' + classes.join(' ');
+  const smcHtml = today && s.spot_smc_context
+    ? `<span><span class="dim">NIFTY SMC</span> ${ocEsc(s.spot_smc_context)}</span>` : '';
+  $('nowBar').innerHTML = [parts.join('<span class="dim">|</span>'), smcHtml, todayHtml].filter(Boolean).join('<span class="dim">|</span>');
+}const ocEsc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const ocNum = (v, d = 2) => (v == null || isNaN(v)) ? '—' : (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const ocPct = v => (v == null || isNaN(v)) ? '' : `<span class="${v >= 0 ? 'oc-up' : 'oc-dn'}">${v >= 0 ? '+' : ''}${(+v).toFixed(2)}%</span>`;
+const ocChg = v => (v == null || isNaN(v)) ? '—' : `<span class="${v >= 0 ? 'oc-up' : 'oc-dn'}">${v > 0 ? '+' : ''}${ocNum(v)}</span>`;
+const ocDate = s => { const [d, m] = String(s || '').split('-'); return d && m ? `${+d} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m - 1]}` : s; };
+
+function renderExpiries(list) {
+  ocExpiryList = list;
+  if (!ocExpiry && list.length) ocExpiry = tradedExpiryTs() || list[0].ts;
+  const traded = tradedExpiryTs();
+  $('ocExpiries').innerHTML = list.slice(0, 5).map(e =>
+    `<button class="oc-exp ${e.ts === ocExpiry ? 'active' : ''}" data-ts="${ocEsc(e.ts)}"${e.ts === traded ? ' title="Expiry of the contracts being traded"' : ''}>${ocEsc(ocDate(e.date))}<sup>${e.monthly ? 'M' : 'W'}</sup>${e.ts === traded ? '<span class="oc-dot">●</span>' : ''}</button>`).join('');
+}
+
+function renderChain(c) {
+  const spot = c.spot.ltp;
+  $('ocSpot').textContent = ocNum(spot);
+  $('ocSpotChg').innerHTML = `${c.spot.change >= 0 ? '+' : ''}${ocNum(c.spot.change)} ${ocPct(c.spot.change_pct)}`;
+  renderExpiries(c.expiries || []);
+  const shown = ocExpiryList.find(e => e.ts === ocExpiry);
+  const traded = tradedLegs().filter(l => onExpiry(l, shown));
+  const isTraded = (strike, kind) => traded.some(l => l.strike === strike && l.kind === kind);
+  const tag = '<span class="oc-tag">TRADED</span>';
+  ocLtp = {};
+  const maxOi = Math.max(1, ...c.rows.flatMap(r => [r.ce ? r.ce.oi_lakh : 0, r.pe ? r.pe.oi_lakh : 0]));
+  let html = '', spotDrawn = false;
+  for (const r of c.rows) {
+    if (!spotDrawn && r.strike > spot) { html += '<tr class="oc-spotline"><td colspan="7"></td></tr>'; spotDrawn = true; }
+    const ce = r.ce || {}, pe = r.pe || {};
+    if (traded.length && ce.ltp != null) ocLtp[`${r.strike}CE`] = ce.ltp;
+    if (traded.length && pe.ltp != null) ocLtp[`${r.strike}PE`] = pe.ltp;
+    const ceItm = r.strike < spot ? 'itm-ce' : '', peItm = r.strike > spot ? 'itm-pe' : '';
+    const ceT = isTraded(r.strike, 'CE'), peT = isTraded(r.strike, 'PE');
+    const ceBar = `<span class="oc-bar ce" style="width:${(ce.oi_lakh || 0) / maxOi * 100}%"></span>`;
+    const peBar = `<span class="oc-bar pe" style="width:${(pe.oi_lakh || 0) / maxOi * 100}%"></span>`;
+    html += `<tr class="${r.strike === c.atm ? 'atm' : ''}">
+      <td class="num ${ceItm}">${ocChg(ce.oi_chg_lakh)}</td>
+      <td class="num ${ceItm}">${ocNum(ce.oi_lakh)}${ceBar}</td>
+      <td class="num ${ceItm} ${ceT ? 'oc-traded' : ''}" title="${ocEsc(ce.symbol)}${ceT ? ' — contract being traded' : ''}">${optionChartButton(ce, 'CE', r.strike)}${ceT ? tag : ''}</td>
+      <td class="strike"><span>${r.strike}</span></td>
+      <td class="pe-col ${peItm} ${peT ? 'oc-traded' : ''}" title="${ocEsc(pe.symbol)}${peT ? ' — contract being traded' : ''}">${optionChartButton(pe, 'PE', r.strike)}${peT ? tag : ''}</td>
+      <td class="pe-col ${peItm}">${ocNum(pe.oi_lakh)}${peBar}</td>
+      <td class="pe-col ${peItm}">${ocChg(pe.oi_chg_lakh)}</td></tr>`;
+  }
+  if (!spotDrawn) html += '<tr class="oc-spotline"><td colspan="7"></td></tr>';
+  $('ocBody').innerHTML = html;
+  $('ocPcr').textContent = c.pcr ?? '—';
+  $('ocMaxPain').textContent = c.max_pain ?? '—';
+  $('ocVix').innerHTML = c.vix != null ? `${ocNum(c.vix)} ${ocPct(c.vix_chg_pct)}` : '—';
+  $('ocCallOi').textContent = ocNum(c.call_oi_lakh);
+  $('ocPutOi').textContent = ocNum(c.put_oi_lakh);
+  $('ocCallChg').innerHTML = ocChg(c.call_oi_chg_lakh);
+  $('ocPutChg').innerHTML = ocChg(c.put_oi_chg_lakh);
+  $('ocUpdated').textContent = 'Updated ' + new Date(c.updated).toLocaleTimeString('en-IN');
+  renderNowBar();
+}
+
+function optionChartButton(leg, kind, strike) {
+  if (!leg.symbol || leg.ltp == null) return ocNum(leg.ltp);
+  return `<button type="button" class="oc-chart-link" data-option-symbol="${ocEsc(leg.symbol)}"
+    data-option-kind="${kind}" data-option-strike="${strike}" title="Open ${kind} ${strike} option chart">${ocNum(leg.ltp)}</button>`;
+}
+
+function renderOptionChart(bars) {
+  bars = [...new Map(bars.map(b => [b.time, b])).values()].sort((a, b) => a.time - b.time);
+  const container = $('optionChart');
+  if (typeof LightweightCharts === 'undefined') {
+    $('optionChartStatus').textContent = 'Chart library unavailable. Check access to cdn.jsdelivr.net.';
+    return;
+  }
+  if (!optionChart) {
+    optionChart = LightweightCharts.createChart(container, {
+      autoSize: true,
+      layout: {background: {color: '#101218'}, textColor: '#8b949e'},
+      grid: {vertLines: {color: '#1e2028'}, horzLines: {color: '#1e2028'}},
+      rightPriceScale: {borderColor: '#2a2d35'},
+      timeScale: {borderColor: '#2a2d35', timeVisible: true, secondsVisible: false},
+    });
+    optionChartSeries = optionChart.addCandlestickSeries({
+      upColor: '#00e676', downColor: '#ff5252', borderVisible: false,
+      wickUpColor: '#00e676', wickDownColor: '#ff5252',
+    });
+    optionVwapSeries = optionChart.addLineSeries({color: '#ffd740', lineWidth: 2, title: 'VWAP'});
+    optionEma20Series = optionChart.addLineSeries({color: '#ea80fc', lineWidth: 2, title: 'EMA 20'});
+  }
+  optionChartSeries.setData(bars);
+  optionVwapSeries.setData(calculateOptionVwap(bars));
+  optionEma20Series.setData(calculateOptionEma(bars, 20));
+  optionChart.timeScale().fitContent();
+  $('optionChartStatus').textContent = bars.length ? `${bars.length} candles · ${optionChartResolution}m · IST` : 'No candles available for this contract.';
+  requestAnimationFrame(() => optionChart.resize(container.clientWidth, container.clientHeight));
+}
+
+function calculateOptionEma(bars, period) {
+  const alpha = 2 / (period + 1);
+  let value = null;
+  return bars.map(bar => {
+    value = value == null ? bar.close : bar.close * alpha + value * (1 - alpha);
+    return {time: bar.time, value};
+  });
+}
+
+function calculateOptionVwap(bars) {
+  let totalVolume = 0, totalPriceVolume = 0;
+  const values = [];
+  for (const bar of bars) {
+    const volume = Number(bar.volume);
+    if (!Number.isFinite(volume) || volume <= 0) continue;
+    totalVolume += volume;
+    totalPriceVolume += ((bar.high + bar.low + bar.close) / 3) * volume;
+    values.push({time: bar.time, value: totalPriceVolume / totalVolume});
+  }
+  return values;
+}
+
+async function openOptionChart(symbol, kind, strike) {
+  selectedOptionSymbol = symbol;
+  const panel = $('optionChartPanel');
+  panel.hidden = false;
+  $('optionChartTitle').textContent = `NIFTY ${strike} ${kind} · ${symbol}`;
+  $('optionChartStatus').textContent = 'Loading candles…';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  try {
+    const params = new URLSearchParams({symbol, resolution: optionChartResolution});
+    if (ocExpiry) params.set('expiry', ocExpiry);
+    const response = await fetch(`/api/fno/option-chart?${params}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    if (symbol === selectedOptionSymbol) renderOptionChart(data.bars || []);
+  } catch (error) {
+    $('optionChartStatus').textContent = error.message || 'Option chart unavailable.';
+  }
+}
+
+$('ocBody').addEventListener('click', event => {
+  const button = event.target.closest('[data-option-symbol]');
+  if (button) openOptionChart(button.dataset.optionSymbol, button.dataset.optionKind, button.dataset.optionStrike);
+});
+
+$('optionChartPanel').addEventListener('click', event => {
+  const button = event.target.closest('[data-option-chart-res]');
+  if (button && button.dataset.optionChartRes !== optionChartResolution) {
+    optionChartResolution = button.dataset.optionChartRes;
+    $('optionChartPanel').querySelectorAll('[data-option-chart-res]').forEach(item =>
+      item.classList.toggle('active', item === button));
+    const kind = $('optionChartTitle').textContent.includes(' CE ') ? 'CE' : 'PE';
+    const strike = $('optionChartTitle').textContent.match(/NIFTY (\d+) /)?.[1] || '';
+    openOptionChart(selectedOptionSymbol, kind, strike);
+  }
+});
+
+$('closeOptionChart').addEventListener('click', () => {
+  $('optionChartPanel').hidden = true;
+  if (optionChart) {
+    optionChart.remove();
+    optionChart = null;
+    optionChartSeries = null;
+    optionVwapSeries = null;
+    optionEma20Series = null;
+  }
+});
+
+function loadChain() {
+  fetch('/api/fno/chain' + (ocExpiry ? `?expiry=${encodeURIComponent(ocExpiry)}` : ''))
+    .then(r => r.json().then(b => ({ ok: r.ok, b })))
+    .then(({ ok, b }) => {
+      if (!ok) { $('ocUpdated').textContent = b.error || 'Option chain unavailable'; return; }
+      renderChain(b);
+    })
+    .catch(() => { $('ocUpdated').textContent = 'Option chain unavailable'; });
+}
+
+$('ocExpiries').addEventListener('click', e => {
+  const b = e.target.closest('[data-ts]');
+  if (!b || b.dataset.ts === ocExpiry) return;
+  ocExpiry = b.dataset.ts;
+  ocUserPicked = true;
+  $('ocBody').innerHTML = '<tr><td colspan="7" class="empty-state">Loading option chain…</td></tr>';
+  loadChain();
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadChain();
+// Every 15 s while the tab is visible; refresh at once when it comes back to the foreground.
+setInterval(() => { if (!document.hidden) loadChain(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadChain(); });
+connectSSE();
+pollFnoStatus();
+setInterval(pollFnoStatus, 5000);
+
+setTab(inSession() ? 'live' : 'custom');
+</script>
+</body>
+</html>

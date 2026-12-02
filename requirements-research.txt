@@ -1,0 +1,3 @@
+# Installs the vendored AI Trading Strategy Agents package and its core dependencies.
+# Optional model providers use the environment variables documented in its docs/PROVIDERS.md.
+-e ./third_party/ai-trading-strategy-agents

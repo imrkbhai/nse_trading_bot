@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shared Watchlist · NSE Bot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background:#0d1117; color:#e6edf3; font-family:system-ui,sans-serif; }
+    .watch-card { background:#161b22; border:1px solid #30363d; border-radius:10px; }
+    .muted { color:#8b949e; }
+    .watch-symbol { font-weight:650; }
+    .form-select,.form-control { color:#e6edf3; background:#0d1117; border-color:#30363d; }
+    .form-select:focus,.form-control:focus { color:#e6edf3; background:#0d1117; border-color:#58a6ff; box-shadow:none; }
+  </style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main class="container py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+      <h1 class="h3 mb-1">Shared watchlist</h1>
+      <p class="muted mb-0">One saved list for Charts and Terminal. Saving a symbol here does not place an order.</p>
+    </div>
+    <a class="btn btn-outline-info" href="/chart"><i class="bi bi-graph-up"></i> Open Charts</a>
+  </div>
+
+  <form id="watchlistForm" class="watch-card p-3 mb-4">
+    <div class="row g-2 align-items-end">
+      <div class="col-12 col-sm-3">
+        <label class="form-label muted" for="watchMarket">Market</label>
+        <select class="form-select" id="watchMarket">
+          <option value="NSE">NSE</option>
+          <option value="BSE">BSE</option>
+          <option value="FX">Forex / metals</option>
+          <option value="BINANCE">Crypto · Binance</option>
+        </select>
+      </div>
+      <div class="col-12 col-sm-4">
+        <label class="form-label muted" for="watchSymbol">Symbol</label>
+        <input class="form-control" id="watchSymbol" placeholder="RELIANCE, XAUUSD, BTCUSDT" maxlength="40" required>
+      </div>
+      <div class="col-12 col-sm-3">
+        <label class="form-label muted" for="watchLabel">Display name <span class="muted">(optional)</span></label>
+        <input class="form-control" id="watchLabel" placeholder="Gold" maxlength="60">
+      </div>
+      <div class="col-12 col-sm-2 d-grid">
+        <button class="btn btn-primary" type="submit"><i class="bi bi-plus-lg"></i> Add symbol</button>
+      </div>
+    </div>
+    <div class="small muted mt-2">Use the ticker only; the selected market supplies the exchange prefix.</div>
+  </form>
+
+  <div id="watchlistMessage" class="alert d-none" role="status"></div>
+  <section class="watch-card overflow-hidden">
+    <div class="d-flex justify-content-between align-items-center p-3 border-bottom border-secondary">
+      <h2 class="h5 mb-0">Saved symbols</h2>
+      <span class="muted small" id="watchlistTotal">Loading…</span>
+    </div>
+    <div id="watchlistItems" class="p-3 muted">Loading watchlist…</div>
+  </section>
+</main>
+<script>
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, ch =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const message = (text, kind = 'danger') => {
+    const el = document.getElementById('watchlistMessage');
+    el.className = `alert alert-${kind}`;
+    el.textContent = text;
+  };
+  async function requestWatchlist(method = 'GET', payload = null) {
+    const response = await fetch('/api/watchlist', {
+      method,
+      headers: payload ? { 'Content-Type': 'application/json' } : {},
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error((result && result.error) || `${response.status} ${response.statusText}`);
+    return result;
+  }
+  function chartUrl(symbol) {
+    return '/chart?' + new URLSearchParams({ symbol, tf: '5' }).toString();
+  }
+  function drawWatchlist(items) {
+    document.getElementById('watchlistTotal').textContent = `${items.length} saved`;
+    const container = document.getElementById('watchlistItems');
+    if (!items.length) {
+      container.innerHTML = 'No symbols saved yet. Add one above or star the current symbol in Charts.';
+      return;
+    }
+    container.innerHTML = `<div class="table-responsive"><table class="table table-dark table-hover align-middle mb-0">
+      <thead><tr><th>Symbol</th><th>Market</th><th>Added</th><th class="text-end">Actions</th></tr></thead><tbody>
+      ${items.map(item => `<tr>
+        <td><span class="watch-symbol">${esc(item.label)}</span><div class="small muted">${esc(item.symbol)}</div></td>
+        <td>${esc(item.provider)}</td>
+        <td class="small muted">${esc(new Date(item.added_at).toLocaleString())}</td>
+        <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-info" href="${esc(chartUrl(item.symbol))}">Chart</a>
+          <button class="btn btn-sm btn-outline-danger ms-1" data-remove="${esc(item.symbol)}">Remove</button></td>
+      </tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  async function refreshWatchlist() {
+    try { drawWatchlist(await requestWatchlist()); }
+    catch (error) {
+      document.getElementById('watchlistItems').textContent = 'Could not load the shared watchlist.';
+      message(error.message);
+    }
+  }
+  document.getElementById('watchlistForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const ticker = document.getElementById('watchSymbol').value.trim().toUpperCase();
+    const market = document.getElementById('watchMarket').value;
+    const symbol = ticker.includes(':') ? ticker : `${market}:${ticker}`;
+    const label = document.getElementById('watchLabel').value.trim();
+    try {
+      const result = await requestWatchlist('POST', { symbol, label: label || undefined });
+      document.getElementById('watchSymbol').value = '';
+      document.getElementById('watchLabel').value = '';
+      message(result.inserted ? 'Added to the shared watchlist.' : 'That symbol is already saved.', 'success');
+      await refreshWatchlist();
+    } catch (error) { message(error.message); }
+  });
+  document.getElementById('watchlistItems').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-remove]');
+    if (!button) return;
+    try {
+      await requestWatchlist('DELETE', { symbol: button.dataset.remove });
+      message('Removed from the shared watchlist.', 'success');
+      await refreshWatchlist();
+    } catch (error) { message(error.message); }
+  });
+  refreshWatchlist();
+</script>
+</body>
+</html>

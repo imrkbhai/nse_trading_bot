@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSE Heatmap</title>
+<style>
+  :root { --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+          --green: #3fb950; --red: #f85149; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; }
+  .wrap { padding: 14px 18px 30px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .top h1 { font-size: 1.25rem; margin: 0; }
+  .live { font-size: .8rem; color: var(--muted); display: flex; gap: 12px; align-items: center; }
+  .pill { font-weight: 600; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border); }
+  .pill.on { color: var(--green); border-color: rgba(63,185,80,.5); background: rgba(63,185,80,.1); }
+  .pill.on::before { content: '●'; margin-right: 5px; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .msg { font-size: .8rem; color: #d29922; margin-bottom: 10px; }
+  .section { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin: 18px 0 8px; }
+  .section b { color: var(--text); margin-left: 6px; }
+  .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+  .grid.main { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .card { border-radius: 10px; padding: 12px 14px; cursor: pointer; border: 1px solid rgba(255,255,255,.06);
+          transition: transform .12s, border-color .12s; color: #fff; }
+  .card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.45); }
+  .card .lbl { font-size: .74rem; font-weight: 700; letter-spacing: .03em; opacity: .95; }
+  .card .val { font-size: 1.05rem; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .chg { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card .ad { font-size: .74rem; margin-top: 4px; opacity: .9; }
+  .grid.main .card .val { font-size: 1.35rem; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 14px;
+         border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+  .back { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+          padding: 6px 14px; cursor: pointer; font-size: .9rem; }
+  .back:hover { border-color: var(--muted); }
+  .bar h2 { font-size: 1.1rem; margin: 0 0 0 12px; flex: 1; }
+  .bar .big { font-size: 1.1rem; font-weight: 700; }
+  .stocks { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .stock { border-radius: 10px; padding: 12px; cursor: pointer; min-height: 112px; color: #fff;
+           border: 1px solid rgba(255,255,255,.06); display: flex; flex-direction: column; gap: 4px; }
+  .stock:hover { border-color: rgba(255,255,255,.5); }
+  .stock .nm { font-size: .8rem; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2;
+               -webkit-box-orient: vertical; overflow: hidden; min-height: 2.5em; }
+  .stock .pc { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stock .px { font-size: .78rem; opacity: .85; font-variant-numeric: tabular-nums; }
+  .note { font-size: .74rem; color: var(--muted); margin-top: 16px; }
+  .empty { color: var(--muted); padding: 30px 0; text-align: center; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<div class="wrap">
+  <div class="top">
+    <h1>📊 NSE Heatmap</h1>
+    <div class="live"><span class="pill" id="livePill">—</span><span id="updated">Loading…</span></div>
+  </div>
+  <div class="msg" id="msg" hidden></div>
+  <div id="view"><div class="empty">Loading heatmap…</div></div>
+  <div class="note">Index level and % change: Fyers. Stocks: TradingView (equal-weight % shown when an index quote is missing).
+    Members: NSE index lists. Click a sector to see its stocks; click a stock to open its chart.</div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const num = (v, d = 2) => v == null ? '—' : (+v).toLocaleString('en-IN', {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = v => `${v > 0 ? '+' : ''}${(+v).toFixed(2)}%`;
+
+// Light for small moves, deep for big ones (full at ±2%), grey when flat.
+function shade(p) {
+  if (Math.abs(p) < 0.05) return '#3a4049';
+  const k = Math.min(Math.abs(p) / 2, 1) ** 0.6;
+  return p > 0 ? `hsl(128, ${45 + 15 * k}%, ${50 - 32 * k}%)` : `hsl(2, ${60 + 12 * k}%, ${58 - 30 * k}%)`;
+}
+
+let data = null;
+const selected = () => decodeURIComponent((location.hash.match(/sector=([^&]+)/) || [])[1] || '');
+
+function card(t) {
+  return `<div class="card" data-key="${esc(t.key)}" style="background:${shade(t.change_pct)}"
+      title="${t.source === 'members' ? 'Equal-weight % of members (no index quote)' : esc(t.symbol)}">
+    <div class="lbl">${esc(t.label)}</div>
+    <div class="val">${t.ltp == null ? '<span style="opacity:.7">basket</span>' : num(t.ltp)}</div>
+    <div class="chg">${pct(t.change_pct)}</div>
+    <div class="ad">▲${t.advances} ▼${t.declines}</div>
+  </div>`;
+}
+
+function renderOverview() {
+  const tiles = data.tiles || [];
+  const main = tiles.filter(t => t.main);
+  const rest = tiles.filter(t => !t.main).sort((a, b) => b.change_pct - a.change_pct);
+  const bull = rest.filter(t => t.change_pct >= 0);
+  const bear = rest.filter(t => t.change_pct < 0).sort((a, b) => a.change_pct - b.change_pct);
+  document.getElementById('view').innerHTML = !tiles.length ? '<div class="empty">No data yet</div>' : `
+    <div class="section">Main indices</div><div class="grid main">${main.map(card).join('')}</div>
+    <div class="section">Bullish sectors<b>${bull.length}</b></div><div class="grid">${bull.map(card).join('') || '<div class="empty">None</div>'}</div>
+    <div class="section">Bearish sectors<b>${bear.length}</b></div><div class="grid">${bear.map(card).join('') || '<div class="empty">None</div>'}</div>`;
+}
+
+function renderSector(t) {
+  const color = t.change_pct >= 0 ? 'var(--green)' : 'var(--red)';
+  document.getElementById('view').innerHTML = `
+    <div class="bar"><button class="back" id="backBtn">‹ Back</button><h2>${esc(t.label)}
+      <span style="color:var(--muted);font-size:.8rem;font-weight:400">${t.ltp == null ? '' : num(t.ltp)} · ▲${t.advances} ▼${t.declines}</span></h2>
+      <span class="big" style="color:${color}">${pct(t.change_pct)}</span></div>
+    <div class="stocks">${t.stocks.map(s => `
+      <div class="stock" data-symbol="${esc(s.symbol)}" style="background:${shade(s.change_pct)}" title="${esc(s.symbol)} — open chart">
+        <div class="nm">${esc(s.name)}</div><div class="pc">${pct(s.change_pct)}</div><div class="px">₹${num(s.ltp)}</div>
+      </div>`).join('')}</div>`;
+}
+
+function render() {
+  if (!data) return;
+  const t = (data.tiles || []).find(x => x.key === selected());
+  t ? renderSector(t) : renderOverview();
+}
+
+document.getElementById('view').addEventListener('click', e => {
+  if (e.target.closest('#backBtn')) { history.pushState(null, '', location.pathname); render(); window.scrollTo(0, 0); return; }
+  const c = e.target.closest('.card');
+  if (c) { location.hash = `sector=${encodeURIComponent(c.dataset.key)}`; window.scrollTo(0, 0); return; }
+  const s = e.target.closest('.stock');
+  if (s) window.open(`/chart?symbol=${encodeURIComponent('NSE:' + s.dataset.symbol)}&tf=5`, '_blank', 'noopener');
+});
+window.addEventListener('hashchange', render);
+window.addEventListener('popstate', render);
+
+let timer = null;
+async function load() {
+  try {
+    const r = await fetch('/api/market/heatmap');
+    data = await r.json();
+    const open = !!data.market_open;
+    const pill = document.getElementById('livePill');
+    pill.className = 'pill' + (open ? ' on' : '');
+    pill.textContent = open ? 'LIVE' : 'Market closed';
+    document.getElementById('updated').textContent = data.updated
+      ? 'Updated: ' + new Date(data.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST' : '';
+    const msg = document.getElementById('msg');
+    msg.hidden = !data.message; msg.textContent = data.message || '';
+    render();
+    timer = setTimeout(load, open ? 15000 : 60000);
+  } catch (err) {
+    document.getElementById('updated').textContent = 'Update failed — retrying';
+    timer = setTimeout(load, 30000);
+  }
+}
+load();
+</script>
+</body>
+</html>

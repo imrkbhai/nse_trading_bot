@@ -1,0 +1,89 @@
+{# Kronos AI forecast bar (github.com/shiyu-coder/Kronos). Before including, set:
+   kronos_symbols: list of [value, label] for a dropdown, or kronos_input=true for a free-text stock box
+   kronos_default: symbol selected first #}
+<style>
+  .kronos-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 9px 14px; font-size: .84rem;
+                background: #13151a; border: 1px solid #2a2d35; border-left: 4px solid #7c4dff; border-radius: 10px; color: #e0e0e0; }
+  .kronos-bar .kb-title { color: #b388ff; font-weight: 700; white-space: nowrap; }
+  .kronos-bar select, .kronos-bar input { background: #0e0f14; color: #e0e0e0; border: 1px solid #2a2d35; border-radius: 6px;
+                                          padding: 2px 6px; font-size: .8rem; }
+  .kronos-bar input { width: 120px; text-transform: uppercase; }
+  .kronos-bar .kb-body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; flex: 1; }
+  .kronos-bar .kb-dim { color: #8b949e; }
+  .kronos-bar .kb-up { color: #00e676; } .kronos-bar .kb-down { color: #ff5252; } .kronos-bar .kb-flat { color: #aaa; }
+  .kronos-bar .kb-meta { margin-left: auto; white-space: nowrap; }
+</style>
+<div class="kronos-bar mb-3" id="kronosBar">
+  <span class="kb-title"><i class="bi bi-stars"></i> Kronos AI</span>
+  {% if kronos_input %}
+  <input id="kbSymbol" list="kbSymbols" value="{{ kronos_default }}" maxlength="24" title="NSE stock symbol, then Enter" aria-label="Stock symbol">
+  <datalist id="kbSymbols">
+    {% for s in ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "BHARTIARTL", "ITC", "LT", "AXISBANK", "KOTAKBANK", "TATAMOTORS", "M&M", "MARUTI", "SUNPHARMA", "TATASTEEL"] %}<option value="{{ s }}">{% endfor %}
+  </datalist>
+  {% else %}
+  <select id="kbSymbol" aria-label="Instrument">
+    {% for value, label in kronos_symbols %}<option value="{{ value }}" {{ 'selected' if value == kronos_default }}>{{ label }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <select id="kbTf" aria-label="Candle timeframe" title="Candle size; the forecast covers the next 12 candles">
+    <option value="5" selected>5m</option><option value="15">15m</option><option value="60">1h</option>
+  </select>
+  <span class="kb-body" id="kbBody"><span class="kb-dim">Loading…</span></span>
+</div>
+<script>
+(function () {
+  const el = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = v => v == null || isNaN(v) ? '—'
+    : (+v).toLocaleString('en-IN', { minimumFractionDigits: Math.abs(v) < 10 ? 4 : 2, maximumFractionDigits: Math.abs(v) < 10 ? 5 : 2 });
+  const span = h => h >= 60 ? `${h / 60} h` : `${h} min`;
+  let timer = null, current = '';
+
+  function render(b) {
+    const f = b.forecast;
+    if (!f) {
+      const why = b.error ? esc(b.error)
+        : b.busy ? `waiting for the ${esc(b.busy)} forecast to finish…`
+        : b.model_loaded ? 'forecasting the next 12 candles (about a minute)…'
+        : 'loading the model (the first run downloads it)…';
+      el('kbBody').innerHTML = `<span class="kb-dim">${why}</span>`;
+      return;
+    }
+    const cls = f.direction === 'UP' ? 'kb-up' : f.direction === 'DOWN' ? 'kb-down' : 'kb-flat';
+    const chg = f.expected_change_pct;
+    el('kbBody').innerHTML = `
+      <span class="kb-dim">next ${span(f.horizon_minutes)} · ${f.samples} paths</span>
+      <span><b class="${cls}">${esc(f.direction)}</b> <span class="kb-dim">odds up</span> <b>${Math.round(f.p_up * 100)}%</b></span>
+      <span><span class="kb-dim">expected</span> ${num(f.expected_close)}
+        <span class="${chg >= 0 ? 'kb-up' : 'kb-down'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span></span>
+      <span><span class="kb-dim">80% range</span> ${num(f.band_low)} – ${num(f.band_high)}</span>
+      <span class="kb-meta kb-dim" title="Share of sampled paths that end above the last close. Experimental: not part of any trade rule.">
+        ${esc(f.tv_symbol || '')} · from ${esc(String(f.as_of).replace('T', ' ').slice(5, 16))} close ${num(f.last_close)}${b.computing ? ' · updating…' : ''}${b.error ? ' · last update failed' : ''} · experimental</span>`;
+  }
+
+  function load() {
+    clearTimeout(timer);
+    if (document.hidden) { timer = setTimeout(load, 60000); return; }
+    const symbol = el('kbSymbol').value.trim().toUpperCase(), tf = el('kbTf').value;
+    if (!symbol) return;
+    const key = symbol + '|' + tf;
+    if (key !== current) { current = key; el('kbBody').innerHTML = '<span class="kb-dim">Loading…</span>'; }
+    fetch(`/api/forecast/kronos?symbol=${encodeURIComponent(symbol)}&tf=${tf}`)
+      .then(r => r.json().then(b => ({ status: r.status, b })))
+      .then(({ status, b }) => {
+        if (status === 404) { el('kronosBar').classList.add('d-none'); return; }   // switched off in config
+        if (key !== current) return;   // the user picked another symbol meanwhile
+        if (status !== 200) { el('kbBody').innerHTML = `<span class="kb-dim">${esc(b.error || 'Forecast unavailable')}</span>`; return; }
+        render(b);
+        timer = setTimeout(load, b.computing || b.busy || !b.forecast ? 15000 : 60000);
+      })
+      .catch(() => { timer = setTimeout(load, 60000); });
+  }
+
+  el('kbSymbol').addEventListener('change', load);
+  el('kbSymbol').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+  el('kbTf').addEventListener('change', load);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  load();
+})();
+</script>

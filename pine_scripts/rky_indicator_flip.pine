@@ -1,0 +1,729 @@
+
+//@version=6
+indicator("RKY Indicator Flip", overlay=true, max_lines_count=500, max_bars_back=5000, max_boxes_count=500, max_labels_count=500)
+
+// ========== INPUTS ==========
+atrPeriod   = input.int(10, "ATR Period", minval=1, group="⚙️ Supertrend")
+factor      = input.float(3.0, "Factor", minval=0.1, step=0.1, group="⚙️ Supertrend")
+
+maType            = input.string("EMA", "MA Type", options=["EMA", "SMA"], group="⚙️ Braid Filter")
+Period1           = input.int(3,  "First Period",  group="⚙️ Braid Filter")
+Period2           = input.int(7,  "Second Period", group="⚙️ Braid Filter")
+Period3           = input.int(14, "Third Period", group="⚙️ Braid Filter")
+PipsMinSepPercent = input.int(40, "Minimum Separation % (ATR Based)", group="⚙️ Braid Filter")
+
+pvtLength = input.int(20, "Pivot Length", minval=1, group="⚙️ Pivot")
+
+// ========== Secondary Indicator Settings ==========
+sdLength2  = input.int(14, "Supply/Demand Length", group="⚙️ Secondary Indicator")
+rsi2Upper  = input.int(55, "RSI Upper Level", minval=1, maxval=100, group="⚙️ Secondary Indicator")
+rsi2Lower  = input.int(45, "RSI Lower Level", minval=1, maxval=100, group="⚙️ Secondary Indicator")
+tblSize2   = input.string("Normal", "Text Size", options=["Tiny", "Small", "Normal", "Large"], group="⚙️ Secondary Indicator")
+
+getSize(s) =>
+    s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Normal" ? size.normal : size.large
+
+tSize2 = getSize(tblSize2)
+
+// ========== Tools Settings ==========
+settings_tools  = 'Tools ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+showFVG         = input.bool(true,  'Show Liquidity Boxes',         group = settings_tools)
+maxBoxes1       = input.int(1, 'Number of Liquidity Boxes', minval=1, maxval=10, group = settings_tools)
+showOB          = input.bool(true,  'Show Supply & Demand Zones',    group = settings_tools)
+zigzagLen       = input.int(9, 'ZigZag Length', group = settings_tools)
+numberObShow    = input.int(1, 'Number of Supply/Demand Zones', minval=1, maxval=10, group = settings_tools)
+bearishOrderblockColor = input.color(color.new(#f36767, 54), title='Supply Zone Color', group = settings_tools)
+bullishOrderblockColor = input.color(color.new(#a8f373, 61), title='Demand Zone Color', group = settings_tools)
+
+// ========== Flip Zone Settings (broken Supply -> Demand, broken Demand -> Supply) ==========
+settings_flip      = 'Flip Zones ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+showFlip           = input.bool(true, 'Show Flip Zones', group = settings_flip,
+                                tooltip = 'When price closes above a Supply Zone, a Flip Demand zone is drawn at the same price. When price closes below a Demand Zone, a Flip Supply zone is drawn.')
+flipMaxZones       = input.int(2, 'Max Flip Zones', minval = 1, maxval = 10, group = settings_flip)
+flipMaxBars        = input.int(200, 'Flip Zone Expiry (bars)', minval = 10, group = settings_flip)
+flipFirstRetestOnly = input.bool(true, 'Signal First Retest Only', group = settings_flip)
+flipDemandColor    = input.color(color.new(#1e88e5, 75), 'Flip Demand Color', group = settings_flip)
+flipSupplyColor    = input.color(color.new(#ff9800, 75), 'Flip Supply Color', group = settings_flip)
+
+settings_autofibo = 'Auto Fibonacci ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+FPeriod           = input.int(85, title='Fibo Period', group=settings_autofibo)
+
+// ========== Supertrend Labels Settings ==========
+st_lbl_atrPeriod = input.int(10,   "ATR Period", minval=1,   group="Supertrend Labels")
+st_lbl_factor    = input.float(3.0, "Factor",    minval=0.1, step=0.1, group="Supertrend Labels")
+
+// ========== TYPES ==========
+type VolumeData
+    float totalVol
+
+type orderblock
+    float      value
+    int        barStart
+    int        barEnd
+    box        block
+    label      lbl
+    label      signalLbl
+    bool       broken
+    VolumeData volumeData
+
+type flipzone
+    float top
+    float bottom
+    bool  isDemand
+    int   createdBar
+    int   retests
+    box   block
+    label lbl
+
+newFlipZone(int leftTime, float top, float bottom, bool isDemand) =>
+    color bd = isDemand ? color.new(#1e88e5, 0) : color.new(#ff9800, 0)
+    box b = box.new(left = leftTime, top = top, right = time, bottom = bottom, xloc = xloc.bar_time,
+         bgcolor = isDemand ? flipDemandColor : flipSupplyColor,
+         border_width = 2, border_color = bd, border_style = line.style_dashed)
+    label l = label.new(x = time, y = (top + bottom) / 2, text = isDemand ? 'Flip Demand' : 'Flip Supply',
+         xloc = xloc.bar_time, style = label.style_label_right, textcolor = color.white,
+         color = color.new(color.black, 100), size = size.small)
+    flipzone.new(top, bottom, isDemand, bar_index, 0, b, l)
+
+// ========== CONSTANTS & VISUALS ==========
+contract  = true
+closeOnly = true
+fvgtra    = 80
+colUp     = color.red
+colDn     = color.green
+liqWidth  = 0.3
+atr       = ta.atr(14)
+noColor   = #00000000
+
+// ========== SECONDARY INDICATOR CALCULATIONS ==========
+demandPressure2 = close > open ? (close - open) * volume : 0.0
+supplyPressure2 = close < open ? (open - close) * volume : 0.0
+avgDemand2      = ta.sma(demandPressure2, sdLength2)
+avgSupply2      = ta.sma(supplyPressure2, sdLength2)
+totalPressure2  = avgDemand2 + avgSupply2
+demandPerc2     = totalPressure2 > 0 ? (avgDemand2 / totalPressure2) * 100 : 50.0
+supplyPerc2     = totalPressure2 > 0 ? (avgSupply2 / totalPressure2) * 100 : 50.0
+rsi2            = ta.rsi(close, 14)
+
+// ========== SUPERTREND ==========
+[supertrend, direction] = ta.supertrend(factor, atrPeriod)
+bull  = direction < 0
+
+// ========== BRAID FILTER ==========
+ma(type, src_ma, len) => type == "SMA" ? ta.sma(src_ma, len) : ta.ema(src_ma, len)
+ma1 = ma(maType, close, Period1)
+ma2 = ma(maType, open,  Period2)
+ma3 = ma(maType, close, Period3)
+
+dif    = math.max(math.max(ma1,ma2),ma3) - math.min(math.min(ma1,ma2),ma3)
+filter = ta.atr(14) * PipsMinSepPercent / 100
+
+BraidColor = ma1 > ma2 and dif > filter ? color.green : ma2 > ma1 and dif > filter ? color.red : color.gray
+isCall     = BraidColor == color.green
+isPut      = BraidColor == color.red
+isSideways = not isCall and not isPut
+
+var label bullLabel = na
+var label bearLabel = na
+
+if bull and not bull[1]
+    if not na(bearLabel)
+        label.delete(bearLabel)
+    bullLabel := label.new(bar_index, supertrend, "Positive", style=label.style_label_up, color=color.new(color.green, 80), textcolor=color.white, size=size.normal)
+
+if not bull and bull[1]
+    if not na(bullLabel)
+        label.delete(bullLabel)
+    bearLabel := label.new(bar_index, supertrend, "Negative", style=label.style_label_down, color=color.new(color.red, 80), textcolor=color.white, size=size.normal)
+
+// ========== PIVOTS ==========
+pvtHigh = ta.pivothigh(pvtLength, pvtLength)
+pvtLow  = ta.pivotlow(pvtLength, pvtLength)
+
+var label lastHigh     = na
+var label lastLow      = na
+var label lastHighTemp = na
+var label lastLowTemp  = na
+
+pvtLengthTemp = 3
+pvtHighTemp   = ta.pivothigh(pvtLengthTemp, pvtLengthTemp)
+pvtLowTemp    = ta.pivotlow(pvtLengthTemp, pvtLengthTemp)
+
+var float pvtHigh1Temp = 0.
+var float pvtLow1Temp  = 0.
+
+if not na(pvtHigh)
+    label.delete(lastHigh)
+    label.delete(lastHighTemp)
+    lastHigh := label.new(bar_index[pvtLength], pvtHigh, "▼", xloc.bar_index, yloc.price, noColor, label.style_label_down, #e8bcbc, size.normal, text.align_center, "Pivot High · " + str.tostring(pvtHigh, format.mintick))
+
+if not na(pvtLow)
+    label.delete(lastLow)
+    label.delete(lastLowTemp)
+    lastLow := label.new(bar_index[pvtLength], pvtLow, "▲", xloc.bar_index, yloc.price, noColor, label.style_label_up, #b3c9f5, size.normal, text.align_center, "Pivot Low · " + str.tostring(pvtLow, format.mintick))
+
+if not na(pvtHighTemp)
+    if pvtHighTemp > pvtHigh1Temp
+        label.delete(lastHighTemp)
+        lastHighTemp := label.new(bar_index[pvtLengthTemp], pvtHighTemp, "●\n▼", xloc.bar_index, yloc.price, noColor, label.style_label_down, #284aa9, size.normal, text.align_center, "Temporary Pivot High · " + str.tostring(pvtHighTemp, format.mintick) + "\n⚠ Subject to repaint")
+    pvtHigh1Temp := pvtHighTemp
+
+if high > pvtHigh1Temp
+    label.delete(lastHighTemp)
+
+if not na(pvtLowTemp)
+    if pvtLowTemp < pvtLow1Temp
+        label.delete(lastLowTemp)
+        lastLowTemp := label.new(bar_index[pvtLengthTemp], pvtLowTemp, "▲\n●", xloc.bar_index, yloc.price, noColor, label.style_label_up, #284aa9, size.normal, text.align_center, "Temporary Pivot Low · " + str.tostring(pvtLowTemp, format.mintick) + "\n⚠ Subject to repaint")
+    pvtLow1Temp := pvtLowTemp
+
+if low < pvtLow1Temp
+    label.delete(lastLowTemp)
+
+// ========== FAIR VALUE GAPS ==========
+var array<box>   fvgDnAll = array.new<box>()
+var array<box>   fvgUpAll = array.new<box>()
+var array<box>   liqDnBox = array.new<box>()
+var array<box>   liqUpBox = array.new<box>()
+var array<label> liqDnLab = array.new<label>()
+var array<label> liqUpLab = array.new<label>()
+var array<bool>  liqDnHit = array.new<bool>()
+var array<bool>  liqUpHit = array.new<bool>()
+var array<bool>  liqDnVis = array.new<bool>()
+var array<bool>  liqUpVis = array.new<bool>()
+
+fvg(direction) =>
+    var fvgMat      = matrix.new<float>(5)
+    var fvgDrawings = array.new<box>()
+    fvgDrawings.clear()
+    fvgMat.add_col(0, array.from(math.sign(close - open), close, high, low, float(time)))
+    if fvgMat.columns() > 3
+        fvgMat.remove_col(fvgMat.columns() - 1)
+    if fvgMat.row(0).sum() == direction
+        getDir = math.sign(direction)
+        [y, y1] = switch getDir
+            -1 => [fvgMat.get(3, 2), fvgMat.get(2, 0)]
+            =>    [fvgMat.get(3, 0), fvgMat.get(2, 2)]
+        col = color.new(color.black, 100)
+        fvgDrawings.push(box.new(int(fvgMat.get(4, 1)), y, last_bar_time, y1, xloc=xloc.bar_time, border_color=col, bgcolor=col))
+    fvgDrawings
+
+if showFVG
+    newDn = fvg(-3)
+    newUp = fvg(3)
+    if newDn.size() > 0
+        for b in newDn
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            midY   = (top + bot) / 2
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            b.set_bgcolor(color.new(colDn, fvgtra))
+            b.set_border_color(color.new(colDn, fvgtra))
+            fvgDnAll.push(b)
+            liqDnBox.push(box.new(liqL, top, rgt, bot, xloc=xloc.bar_time, border_color=color.new(color.white, 50), bgcolor=color.new(colDn, 50)))
+            liqDnLab.push(label.new(liqL, midY, text="Liquidity", xloc=xloc.bar_time, color=noColor, textcolor=color.white, style=label.style_label_right, size=size.small))
+            liqDnHit.push(false)
+            liqDnVis.push(true)
+    if newUp.size() > 0
+        for b in newUp
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            midY   = (top + bot) / 2
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            b.set_bgcolor(color.new(colUp, fvgtra))
+            b.set_border_color(color.new(colUp, fvgtra))
+            fvgUpAll.push(b)
+            liqUpBox.push(box.new(liqL, top, rgt, bot, xloc=xloc.bar_time, border_color=color.new(color.white, 50), bgcolor=color.new(colUp, 50)))
+            liqUpLab.push(label.new(liqL, midY, text="Liquidity", xloc=xloc.bar_time, color=noColor, textcolor=color.white, style=label.style_label_right, size=size.small))
+            liqUpHit.push(false)
+            liqUpVis.push(true)
+    if fvgDnAll.size() > 0
+        for i = fvgDnAll.size() - 1 to 0
+            b = fvgDnAll.get(i)
+            if high >= b.get_top()
+                box.delete(b)
+                fvgDnAll.remove(i)
+                box.delete(liqDnBox.get(i))
+                liqDnBox.remove(i)
+                label.delete(liqDnLab.get(i))
+                liqDnLab.remove(i)
+                liqDnHit.remove(i)
+                liqDnVis.remove(i)
+            else if contract and high > b.get_bottom()
+                b.set_bottom(high)
+    if fvgUpAll.size() > 0
+        for i = fvgUpAll.size() - 1 to 0
+            b = fvgUpAll.get(i)
+            if low <= b.get_bottom()
+                box.delete(b)
+                fvgUpAll.remove(i)
+                box.delete(liqUpBox.get(i))
+                liqUpBox.remove(i)
+                label.delete(liqUpLab.get(i))
+                liqUpLab.remove(i)
+                liqUpHit.remove(i)
+                liqUpVis.remove(i)
+            else if contract and low < b.get_top()
+                b.set_top(low)
+    if fvgDnAll.size() > 0
+        for i = 0 to fvgDnAll.size() - 1
+            b      = fvgDnAll.get(i)
+            lb     = liqDnBox.get(i)
+            ll     = liqDnLab.get(i)
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            midY   = (top + bot) / 2
+            lb.set_lefttop(liqL, top)
+            lb.set_rightbottom(rgt, bot)
+            ll.set_xy(liqL, midY)
+            if not liqDnHit.get(i)
+                if close >= bot and close <= top
+                    liqDnHit.set(i, true)
+                    ll.set_text("✓ Liquidity Taken")
+                    ll.set_textcolor(color.yellow)
+    if fvgUpAll.size() > 0
+        for i = 0 to fvgUpAll.size() - 1
+            b      = fvgUpAll.get(i)
+            lb     = liqUpBox.get(i)
+            ll     = liqUpLab.get(i)
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            midY   = (top + bot) / 2
+            lb.set_lefttop(liqL, top)
+            lb.set_rightbottom(rgt, bot)
+            ll.set_xy(liqL, midY)
+            if not liqUpHit.get(i)
+                if close >= bot and close <= top
+                    liqUpHit.set(i, true)
+                    ll.set_text("✓ Liquidity Taken")
+                    ll.set_textcolor(color.yellow)
+    if closeOnly and barstate.islast
+        if fvgDnAll.size() > 0
+            for i = 0 to fvgDnAll.size() - 1
+                fvgDnAll.get(i).set_bgcolor(color.new(color.black, 100))
+                fvgDnAll.get(i).set_border_color(color.new(color.black, 100))
+                liqDnBox.get(i).set_bgcolor(color.new(color.black, 100))
+                liqDnBox.get(i).set_border_color(color.new(color.black, 100))
+                liqDnLab.get(i).set_textcolor(color.new(color.white, 100))
+                liqDnVis.set(i, false)
+        if fvgUpAll.size() > 0
+            for i = 0 to fvgUpAll.size() - 1
+                fvgUpAll.get(i).set_bgcolor(color.new(color.black, 100))
+                fvgUpAll.get(i).set_border_color(color.new(color.black, 100))
+                liqUpBox.get(i).set_bgcolor(color.new(color.black, 100))
+                liqUpBox.get(i).set_border_color(color.new(color.black, 100))
+                liqUpLab.get(i).set_textcolor(color.new(color.white, 100))
+                liqUpVis.set(i, false)
+        if fvgDnAll.size() > 0
+            distsDn = array.new_float()
+            for i = 0 to fvgDnAll.size() - 1
+                distsDn.push(math.abs(close - fvgDnAll.get(i).get_bottom()))
+            for n = 0 to math.min(maxBoxes1 - 1, fvgDnAll.size() - 1)
+                idx = array.indexof(distsDn, array.min(distsDn))
+                fvgDnAll.get(idx).set_bgcolor(color.new(colDn, fvgtra))
+                fvgDnAll.get(idx).set_border_color(color.new(colDn, fvgtra))
+                liqDnBox.get(idx).set_bgcolor(color.new(colDn, 50))
+                liqDnBox.get(idx).set_border_color(color.new(color.white, 50))
+                if liqDnHit.get(idx)
+                    liqDnLab.get(idx).set_textcolor(color.yellow)
+                else
+                    liqDnLab.get(idx).set_textcolor(color.white)
+                liqDnVis.set(idx, true)
+                array.set(distsDn, idx, 1e10)
+        if fvgUpAll.size() > 0
+            distsUp = array.new_float()
+            for i = 0 to fvgUpAll.size() - 1
+                distsUp.push(math.abs(close - fvgUpAll.get(i).get_top()))
+            for n = 0 to math.min(maxBoxes1 - 1, fvgUpAll.size() - 1)
+                idx = array.indexof(distsUp, array.min(distsUp))
+                fvgUpAll.get(idx).set_bgcolor(color.new(colUp, fvgtra))
+                fvgUpAll.get(idx).set_border_color(color.new(colUp, fvgtra))
+                liqUpBox.get(idx).set_bgcolor(color.new(colUp, 50))
+                liqUpBox.get(idx).set_border_color(color.new(color.white, 50))
+                if liqUpHit.get(idx)
+                    liqUpLab.get(idx).set_textcolor(color.yellow)
+                else
+                    liqUpLab.get(idx).set_textcolor(color.white)
+                liqUpVis.set(idx, true)
+                array.set(distsUp, idx, 1e10)
+
+if not showFVG and barstate.islast
+    if fvgDnAll.size() > 0
+        for i = 0 to fvgDnAll.size() - 1
+            fvgDnAll.get(i).set_bgcolor(color.new(color.black, 100))
+            fvgDnAll.get(i).set_border_color(color.new(color.black, 100))
+            liqDnBox.get(i).set_bgcolor(color.new(color.black, 100))
+            liqDnBox.get(i).set_border_color(color.new(color.black, 100))
+            liqDnLab.get(i).set_textcolor(color.new(color.white, 100))
+    if fvgUpAll.size() > 0
+        for i = 0 to fvgUpAll.size() - 1
+            fvgUpAll.get(i).set_bgcolor(color.new(color.black, 100))
+            fvgUpAll.get(i).set_border_color(color.new(color.black, 100))
+            liqUpBox.get(i).set_bgcolor(color.new(color.black, 100))
+            liqUpBox.get(i).set_border_color(color.new(color.black, 100))
+            liqUpLab.get(i).set_textcolor(color.new(color.white, 100))
+
+// ========== ORDER BLOCKS ==========
+var array<orderblock> bullishOrderblock = array.new<orderblock>()
+var array<orderblock> bearishOrderblock = array.new<orderblock>()
+var array<flipzone>   flipZones         = array.new<flipzone>()
+var array<int>    highValIndex = array.new<int>()
+var array<int>    lowValIndex  = array.new<int>()
+var array<float> highVal      = array.new_float()
+var array<float> lowVal       = array.new_float()
+
+var bool   drawUp    = false
+var bool   drawDown  = false
+var string lastState = na
+var bool   to_up     = false
+var bool   to_down   = false
+var int    trend     = 1
+
+to_up   := high[zigzagLen] >= ta.highest(high, zigzagLen)
+to_down := low[zigzagLen]  <= ta.lowest(low,  zigzagLen)
+trend   := trend == 1 and to_down ? -1 : trend == -1 and to_up ? 1 : trend
+
+if ta.change(trend) != 0 and trend == 1
+    array.push(highValIndex, time[zigzagLen])
+    array.push(highVal, high[zigzagLen])
+    if array.size(lowVal) > 1
+        drawUp := false
+
+if ta.change(trend) != 0 and trend == -1
+    array.push(lowValIndex, time[zigzagLen])
+    array.push(lowVal, low[zigzagLen])
+    if array.size(highVal) > 1
+        drawDown := false
+
+if array.size(lowVal) > 1 and drawDown == false
+    if close < array.get(lowVal, array.size(lowVal) - 1)
+        drawDown  := true
+        lastState := 'down'
+        orderblock newOB = orderblock.new()
+        float max = 0
+        int bar   = na
+        for i = (time - array.get(lowValIndex, array.size(lowValIndex)-1) - (time-time[1])) / (time-time[1]) to 0 by 1
+            if high[i] > max
+                max := high[i]
+                bar := time[i]
+        newOB.barStart   := bar
+        newOB.barEnd     := time
+        newOB.broken     := false
+        newOB.value      := max
+        newOB.volumeData := VolumeData.new(volume)
+        newOB.block := box.new(
+             left         = newOB.barStart,
+             top          = newOB.value,
+             right        = newOB.barEnd,
+             bottom       = newOB.value - atr,
+             xloc         = xloc.bar_time,
+             bgcolor      = showOB ? bearishOrderblockColor : color.new(color.black, 100),
+             border_width = 2,
+             border_color = showOB ? color.new(#cd1212, 0) : color.new(color.black, 100))
+        newOB.lbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value - (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.red, 100),
+             size      = size.small)
+        newOB.signalLbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value - (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.red, 100),
+             size      = size.small)
+        array.push(bearishOrderblock, newOB)
+        if array.size(bearishOrderblock) > 20
+            oldOb = array.shift(bearishOrderblock)
+            box.delete(oldOb.block)
+            label.delete(oldOb.lbl)
+            label.delete(oldOb.signalLbl)
+
+if array.size(highVal) > 1 and drawUp == false
+    if close > array.get(highVal, array.size(highVal) - 1)
+        drawUp    := true
+        lastState := 'up'
+        orderblock newOB = orderblock.new()
+        float min = 999999999
+        int bar   = na
+        for i = (time - array.get(highValIndex, array.size(highValIndex)-1) - (time-time[1])) / (time-time[1]) to 0 by 1
+            if low[i] < min
+                min := low[i]
+                bar := time[i]
+        newOB.barStart   := bar
+        newOB.barEnd     := time
+        newOB.broken     := false
+        newOB.value      := min
+        newOB.volumeData := VolumeData.new(volume)
+        newOB.block := box.new(
+             left         = newOB.barStart,
+             top          = newOB.value + atr,
+             right        = newOB.barEnd,
+             bottom       = newOB.value,
+             xloc         = xloc.bar_time,
+             bgcolor      = showOB ? bullishOrderblockColor : color.new(color.black, 100),
+             border_width = 2,
+             border_color = showOB ? color.new(#52ae10, 0) : color.new(color.black, 100))
+        newOB.lbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value + (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.green, 100),
+             size      = size.small)
+        newOB.signalLbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value + (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.green, 100),
+             size      = size.small)
+        array.push(bullishOrderblock, newOB)
+        if array.size(bullishOrderblock) > 20
+            oldOb = array.shift(bullishOrderblock)
+            box.delete(oldOb.block)
+            label.delete(oldOb.lbl)
+            label.delete(oldOb.signalLbl)
+
+var int activeBullishCount = 0
+var int activeBearishCount = 0
+
+if array.size(bullishOrderblock) > 0
+    orderblock testOB = na
+    int counter = 0
+    activeBullishCount := 0
+    for i = array.size(bullishOrderblock) - 1 to 0 by 1
+        testOB := array.get(bullishOrderblock, i)
+        if counter < numberObShow
+            testOB.block.set_right(time)
+            if close < testOB.value
+                if showFlip
+                    flipZones.push(newFlipZone(testOB.barStart, testOB.block.get_top(), testOB.block.get_bottom(), false))
+                box.delete(testOB.block)
+                label.delete(testOB.lbl)
+                label.delete(testOB.signalLbl)
+                array.remove(bullishOrderblock, i)
+            else
+                activeBullishCount += 1
+                bool nearBull = close <= testOB.value + atr and close >= testOB.value
+                if showOB
+                    testOB.block.set_bgcolor(bullishOrderblockColor)
+                    testOB.block.set_border_color(color.new(#52ae10, 0))
+                    testOB.lbl.set_text("Demand Zone")
+                    testOB.lbl.set_x(time)
+                    testOB.lbl.set_y(testOB.value + (atr / 2))
+                    testOB.lbl.set_style(label.style_label_right)
+                    testOB.lbl.set_textcolor(color.white)
+                    if nearBull
+                        testOB.signalLbl.set_text("▲")
+                        testOB.signalLbl.set_x(time)
+                        testOB.signalLbl.set_y(testOB.value - (atr * 1.5))
+                        testOB.signalLbl.set_style(label.style_label_up)
+                        testOB.signalLbl.set_color(color.new(color.green, 0))
+                        testOB.signalLbl.set_textcolor(color.white)
+                        testOB.signalLbl.set_size(size.normal)
+                    else
+                        testOB.signalLbl.set_text("")
+                else
+                    testOB.block.set_bgcolor(color.new(color.black, 100))
+                    testOB.block.set_border_color(color.new(color.black, 100))
+                    testOB.lbl.set_text("")
+                    testOB.signalLbl.set_text("")
+            counter += 1
+        else
+            testOB.block.set_right(testOB.barStart)
+            testOB.lbl.set_text("")
+            testOB.signalLbl.set_text("")
+
+if array.size(bearishOrderblock) > 0
+    orderblock testOB = na
+    int counter = 0
+    activeBearishCount := 0
+    for i = array.size(bearishOrderblock) - 1 to 0 by 1
+        testOB := array.get(bearishOrderblock, i)
+        if counter < numberObShow
+            testOB.block.set_right(time)
+            if close > testOB.value
+                if showFlip
+                    flipZones.push(newFlipZone(testOB.barStart, testOB.block.get_top(), testOB.block.get_bottom(), true))
+                box.delete(testOB.block)
+                label.delete(testOB.lbl)
+                label.delete(testOB.signalLbl)
+                array.remove(bearishOrderblock, i)
+            else
+                activeBearishCount += 1
+                bool nearBear = close >= testOB.value - atr and close <= testOB.value
+                if showOB
+                    testOB.block.set_bgcolor(bearishOrderblockColor)
+                    testOB.block.set_border_color(color.new(#cd1212, 0))
+                    testOB.lbl.set_text("Supply Zone")
+                    testOB.lbl.set_x(time)
+                    testOB.lbl.set_y(testOB.value - (atr / 2))
+                    testOB.lbl.set_style(label.style_label_right)
+                    testOB.lbl.set_textcolor(color.white)
+                    if nearBear
+                        testOB.signalLbl.set_text("▼")
+                        testOB.signalLbl.set_x(time)
+                        testOB.signalLbl.set_y(testOB.value + (atr * 1.5))
+                        testOB.signalLbl.set_style(label.style_label_down)
+                        testOB.signalLbl.set_color(color.new(color.red, 0))
+                        testOB.signalLbl.set_textcolor(color.white)
+                        testOB.signalLbl.set_size(size.normal)
+                    else
+                        testOB.signalLbl.set_text("")
+                else
+                    testOB.block.set_bgcolor(color.new(color.black, 100))
+                    testOB.block.set_border_color(color.new(color.black, 100))
+                    testOB.lbl.set_text("")
+                    testOB.signalLbl.set_text("")
+            counter += 1
+        else
+            testOB.block.set_right(testOB.barStart)
+            testOB.lbl.set_text("")
+            testOB.signalLbl.set_text("")
+
+// ========== FLIP ZONES (old Supply acting as Demand, old Demand acting as Supply) ==========
+while flipZones.size() > flipMaxZones
+    flipzone oldFz = flipZones.shift()
+    box.delete(oldFz.block)
+    label.delete(oldFz.lbl)
+
+bool flipDemandRetest = false
+bool flipSupplyRetest = false
+
+if flipZones.size() > 0
+    for i = flipZones.size() - 1 to 0 by 1
+        flipzone fz = flipZones.get(i)
+        bool invalid = fz.isDemand ? close < fz.bottom : close > fz.top
+        bool expired = bar_index - fz.createdBar > flipMaxBars
+        if invalid or expired
+            box.delete(fz.block)
+            label.delete(fz.lbl)
+            flipZones.remove(i)
+        else
+            fz.block.set_right(time)
+            fz.lbl.set_x(time)
+            if bar_index > fz.createdBar
+                // Retest = price dips into the zone, then closes back on the "right" side
+                bool retest = fz.isDemand ? (low <= fz.top and close > fz.top) : (high >= fz.bottom and close < fz.bottom)
+                if retest and (not flipFirstRetestOnly or fz.retests == 0)
+                    if fz.isDemand
+                        flipDemandRetest := true
+                    else
+                        flipSupplyRetest := true
+                if retest
+                    fz.retests += 1
+
+plotshape(showFlip and flipDemandRetest, title = 'Flip Demand Retest', style = shape.labelup, location = location.belowbar,
+          color = color.new(#1e88e5, 0), text = 'FLIP ▲', textcolor = color.white, size = size.small)
+plotshape(showFlip and flipSupplyRetest, title = 'Flip Supply Retest', style = shape.labeldown, location = location.abovebar,
+          color = color.new(#ff9800, 0), text = 'FLIP ▼', textcolor = color.white, size = size.small)
+alertcondition(flipDemandRetest, 'Flip Demand Retest', 'Price retested a broken Supply zone (now Demand) and closed above it')
+alertcondition(flipSupplyRetest, 'Flip Supply Retest', 'Price retested a broken Demand zone (now Supply) and closed below it')
+
+
+// -------------//
+// ──────────────────────────────────────────────────────────────────────────────
+// Day-Open Anchored VWAP (resets at each trading day's open)
+// ──────────────────────────────────────────────────────────────────────────────
+group_dvwap = 'Day-Open Anchored VWAP'
+
+dvwap_show         = input.bool(true,               'Show Day-Open VWAP',         group = group_dvwap)
+dvwap_history_mode = input.string('Only Today',       'History Mode',               options = ['All Days', 'Only Today'], group = group_dvwap,
+                                  tooltip = 'All Days: plots VWAP for every trading day.\nOnly Today: draws VWAP only for the current session.')
+show_only_today    = dvwap_history_mode == 'Only Today'
+
+dvwap_src          = input.source(hlc3,             'Price (VWAP source)',        group = group_dvwap)
+dvwap_col_above    = input.color(color.new(color.teal,   0), 'Color when price ≥ VWAP', group = group_dvwap)
+dvwap_col_below    = input.color(color.new(color.purple, 0), 'Color when price < VWAP',  group = group_dvwap)
+dvwap_width        = input.int(2,                   'Line width',                 minval = 1, maxval = 5, group = group_dvwap)
+dvwap_show_label   = input.bool(false,               'Show VWAP Label',            group = group_dvwap)
+dvwap_mark_anchor  = input.bool(true,               'Mark Day Open (anchor)',     group = group_dvwap)
+
+is_intraday = timeframe.isintraday
+
+// Detect start of new trading day
+new_day = na(time_tradingday[1]) or (time_tradingday != time_tradingday[1])
+
+// Reset cumulative sums each new day
+var float _pv_sum = na
+var float _v_sum  = na
+if is_intraday
+    if new_day or na(_pv_sum) or na(_v_sum)
+        _pv_sum := dvwap_src * volume
+        _v_sum  := volume
+    else
+        _pv_sum += dvwap_src * volume
+        _v_sum  += volume
+
+day_open_vwap = is_intraday and _v_sum > 0 ? _pv_sum / _v_sum : na
+dv_col        = close >= day_open_vwap ? dvwap_col_above : dvwap_col_below
+
+// ── GLOBAL-SCOPE PLOTS ──
+plot(dvwap_show and is_intraday and not show_only_today ? day_open_vwap : na,
+     title = 'Day-Open VWAP (All Days)', color = dv_col, linewidth = dvwap_width, display=display.all-display.status_line)
+
+// Anchor marker for "All Days"
+plotshape(dvwap_mark_anchor and dvwap_show and is_intraday and new_day and not show_only_today,
+          title = 'Day-Open VWAP Anchor',
+          style = shape.triangleup, location = location.belowbar,
+          size = size.tiny, color = color.new(dv_col, 0), display=display.all-display.status_line)
+
+// ── ONLY-TODAY VWAP LINES ──
+var line[] dv_lines = array.new_line()
+if show_only_today and dvwap_show and is_intraday
+    if new_day and array.size(dv_lines) > 0
+        for i = 0 to array.size(dv_lines) - 1
+            line.delete(array.get(dv_lines, i))
+        array.clear(dv_lines)
+
+    is_same_session_as_prev = not new_day
+    if is_same_session_as_prev and not na(day_open_vwap) and not na(day_open_vwap[1])
+        l = line.new(x1 = time[1], y1 = day_open_vwap[1],
+                     x2 = time,   y2 = day_open_vwap,
+                     xloc = xloc.bar_time, extend = extend.none,
+                     color = dv_col, width = dvwap_width)
+        array.push(dv_lines, l)
+
+// ── LABELS ──
+var label dvwap_lbl = na
+if barstate.islast and dvwap_show and dvwap_show_label and is_intraday and not na(day_open_vwap)
+    label.delete(dvwap_lbl)
+    rounded_vwap = math.ceil(day_open_vwap / syminfo.mintick) * syminfo.mintick
+    dvwap_lbl := label.new(x = time, y = day_open_vwap, xloc = xloc.bar_time,
+                           text = str.format('                                VWAP AA - {0}', rounded_vwap),
+                           textcolor = dv_col, style = label.style_none, color = color.new(color.black, 100))
+
+// For "Only Today", mark today’s anchor with a small ▲ label
+var label dvwap_anchor_lbl = na
+if dvwap_mark_anchor and show_only_today and dvwap_show and is_intraday and new_day
+    label.delete(dvwap_anchor_lbl)
+    dvwap_anchor_lbl := label.new(x = time, y = low, xloc = xloc.bar_time,
+                                  text = '▲', textcolor = dv_col, style = label.style_label_up,
+                                  color = color.new(color.black, 100))
+
+
