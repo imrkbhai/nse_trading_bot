@@ -1,0 +1,2582 @@
+//@version=5
+indicator("RKY Intraday Toolkit", 'RKY Intraday Toolkit', true, dynamic_requests=true, max_lines_count  = 500, max_labels_count = 500, max_boxes_count  = 500, max_bars_back = 500)
+
+
+// Power of Three removed here: its Confusedbhai/* libraries exist only on TradingView (see pine/ for the full script).
+
+//@version=5
+//indicator("ICT Killzones Toolkit [RKY]", 'RKY - ICT Killzones Toolkit', true, max_lines_count  = 500, max_labels_count = 500, max_boxes_count  = 500, max_bars_back = 500)
+
+//Settings
+disp    = display.all - display.status_line
+
+kzGR    = 'Killzones'
+maxDays = input.int(2, 'Plot Last N Days', minval = 1, group = kzGR) // Filter for last N days
+asSH    = input(true, '', inline = 'asia', group = kzGR)
+asST    = input.string('Asian', '', inline = 'asia', group = kzGR, display = disp)
+asS     = input.session('2000-0000', '', inline = 'asia', group = kzGR, display = disp)
+asC     = input.color(color.new(#e91e63, 90), '', inline = 'asia', group = kzGR)
+
+ldnOSH  = input(true, '', inline = 'ldno', group = kzGR)
+ldnOST  = input.string('London', '', inline = 'ldno', group = kzGR, display = disp)
+ldnOS   = input.session('0200-0500', '', inline = 'ldno', group = kzGR, display = disp)
+ldnOC   = input.color(color.new(#00bcd4, 90), '', inline = 'ldno', group = kzGR)
+
+nySH    = input(true,   '', inline = 'nyam', group = kzGR)
+nyST    = input.string('NY AM', '', inline = 'nyam', group = kzGR, display = disp)
+nyS     = input.session('0830-1100', '', inline = 'nyam', group = kzGR, display = disp)
+nyC     = input.color(color.new(#ff5d00, 90), '', inline = 'nyam', group = kzGR)
+
+nylSH  = input(false, '', inline = 'nyl', group = kzGR)
+nylST  = input.string('NYL', '', inline = 'nyl', group = kzGR, display = disp)
+nylS   = input.session('1130-1230', '', inline = 'nyl', group = kzGR, display = disp)
+nylC   = input.color(color.new(#FFFF00, 90), '', inline = 'nyl', group = kzGR)
+
+ldnCSH  = input(false, '', inline = 'nypm', group = kzGR)
+ldnCST  = input.string('NY PM', '', inline = 'nypm', group = kzGR, display = disp)
+ldnCS   = input.session('1330-1600', '', inline = 'nypm', group = kzGR, display = disp)
+ldnCC   = input.color(color.new(#2157f3, 90), '', inline = 'nypm', group = kzGR)
+
+kzMML   = input(true,   'Killzone Lines : Top/Bottom', inline = 'LN', group = kzGR)
+kzML    = input(false,  'Mean', inline = 'LN', group = kzGR)
+kzLE    = input(true,  'Extend Top/Bottom', inline = 'LN', group = kzGR)
+kzLB    = input(true,  'Killzone Labels', group = kzGR)
+kzSH    = input.int(15, 'Display Killzones within Timeframes Up To', options = [1, 3, 5, 15, 30, 45, 60], group = kzGR, display = disp)
+dwmO    = input.string('None', 'Open Price of', options = ['Killzones', 'the Day', 'the Week', 'the Month', 'None'], inline = 'OP', group = kzGR, display = disp)
+dwmS    = input.bool(true, 'Separator', inline = 'OP', group = kzGR)
+dwmC    = input(color.new(color.gray, 89), '', inline = 'OP', group = kzGR)
+dwmL    = input.bool(true, 'Label', inline = 'OP', group = kzGR)
+
+obbGR   = 'Order Blocks & Breaker Blocks'
+obSH    = input.bool(true, 'Order Blocks | Breaker Blocks', inline = 'OB', group = obbGR)
+bbSH    = input.bool(false, '', inline = 'OB', group = obbGR)
+
+obbLN   = input.int(5, 'Swing Detection Length', minval = 3, group = obbGR, display = disp)
+obbMT   = input.string('Closing Price', 'Mitigation Price', options = ['Closing Price', 'Wick'], group = obbGR, display = disp)
+obbMP   = obbMT == 'Closing Price'
+useBody = input(false, 'Use Candle Body in Detection', group = obbGR)
+obbR    = input.bool(true, 'Remove Mitigated Order Blocks & Breaker Blocks', group = obbGR)
+extTT   = 'In this context, "extend" refers to the action of projecting or elongating the visual objects beyond the boundaries of the killzones.'
+obbEX   = input.bool(true, 'Extend Order Blocks & Breaker Blocks', group = obbGR, tooltip = extTT)
+obbSH   = input.string('First', 'Display Order Blocks & Breaker Blocks', options = ['All', 'First', 'Last'], group = obbGR, display = disp)
+
+bullOC  = input(color.new(#2157f3, 80), 'Order Blocks  : Bullish'   , inline = 'OBC', group = obbGR)
+bearOC  = input(color.new(#ff5d00, 80), 'Bearish'   , inline = 'OBC', group = obbGR)
+bullBC  = input(color.new(#ff1100, 80), 'Breaker Blocks : Bullish', inline = 'BBC', group = obbGR)
+bearBC  = input(color.new(#0cb51a, 80), 'Bearish', inline = 'BBC', group = obbGR)
+obbTX   = input.bool(true, 'Show Order Blocks & Breaker Blocks Text', group = obbGR)
+
+// User Defined Types
+
+type bar
+    float o = open
+    float h = high
+    float l = low
+    float c = close
+    int   t = time
+    int   i = bar_index
+    
+type OB
+    float top  = na
+    float btm  = na
+    int   obI  = bar_index
+    box   bxOB
+    bool  ext  = true
+
+type BB
+    box   bxOB
+    box   bxBB
+    bool  ext  = true
+    bool  bb   = false
+    int   bbI  = na
+    int   lst  = na
+
+type swing
+    float y = na
+    int   i = na
+    bool  x = false
+
+type pivotPoint
+    float  h
+    int    hi
+    bool   hx 
+
+    float  l
+    int    li
+    bool   lx
+
+type KZ
+    line  lnT
+    line  lnM
+    line  lnB
+    line  lnO
+    label lb
+    label lbO
+
+type DWM
+    line  ln
+    label lb
+
+// Variables
+
+bar b = bar.new()
+
+tfM = timeframe.multiplier
+
+// Time filter calculation
+isWithinDays = (timenow - time) <= (maxDays * 24 * 60 * 60 * 1000)
+
+nyam  = not na(time(timeframe.period, nyS  , 'America/New_York')) and nySH   and tfM <= kzSH and isWithinDays
+nyl   = not na(time(timeframe.period, nylS , 'America/New_York')) and nylSH  and tfM <= kzSH and isWithinDays
+ldnO  = not na(time(timeframe.period, ldnOS, 'America/New_York')) and ldnOSH and tfM <= kzSH and isWithinDays
+ldnC  = not na(time(timeframe.period, ldnCS, 'America/New_York')) and ldnCSH and tfM <= kzSH and isWithinDays
+asian = not na(time(timeframe.period, asS  , 'America/New_York')) and asSH   and tfM <= kzSH and isWithinDays
+
+inKZ  = nyam or ldnO or ldnC or asian
+var KZ kz = KZ.new()
+
+var DWM dwm = DWM.new()
+
+var bOB = array.new<OB>(0)
+var aOB = array.new<OB>(0)
+
+var bBB = array.new<BB>(0)
+var aBB = array.new<BB>(0)
+
+var bLS = array.new_int()
+var aLS = array.new_int()
+
+
+var pivotPoint pp = pivotPoint.new()
+var shift = 0
+
+// Functions / Methods
+
+swings(_l)=>
+    var os = 0
+    var swing top = swing.new(na, na)
+    var swing btm = swing.new(na, na)
+    
+    upper = ta.highest(_l)
+    lower = ta.lowest(_l)
+
+    os := high[_l] > upper ? 0 : low[_l] < lower ? 1 : os
+
+    if os == 0 and os[1] != 0
+        top := swing.new(high[_l], bar_index[_l])
+    
+    if os == 1 and os[1] != 1
+        btm := swing.new(low[_l], bar_index[_l])
+
+    [top, btm]
+
+method killzones(KZ _id, _s, _kz, _o, _h, _l, _c, _t, _cr, _tx, _mml, _ml, _lb, _le, _ol, _olC, _olL, areaCss)=>
+    var float max = na, var float mid = na, var float min = na 
+    var int sbT = na, var bool xt = na, var bool xb = na
+    var box area = na
+    var tC = color.rgb(color.r(_cr), color.g(_cr), color.b(_cr))
+    
+    if _s and not _s[1]
+        max := _h
+        sbT := _t
+        min := _l
+        mid := math.avg(max, min)
+        area := box.new(bar_index, max, bar_index, min, na, bgcolor = areaCss)
+
+        if _mml
+            _id.lnT := line.new(sbT, max, sbT, max, xloc.bar_time, color = tC)//, xt := true
+            _id.lnB := line.new(sbT, min, sbT, min, xloc.bar_time, color = tC)//, xb := true
+
+        if _ml
+            _id.lnM := line.new(sbT, mid, sbT, mid, xloc.bar_time, color = tC, style = line.style_dotted)
+        
+        if _ol
+            _id.lnO := line.new(sbT, _o, sbT, _o, xloc.bar_time, color = color.new(_olC, 0), style = line.style_dotted)
+
+            if _olL
+                _id.lbO := label.new(sbT, _o, 'KZO(' + str.tostring(_o, format.mintick) + ')', xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = color.new(_olC, 0), size = size.tiny)
+
+        if _lb
+            _id.lb := label.new(sbT, max, _tx, xloc.bar_time, color = #ffffff00, style = label.style_label_down, textcolor = tC, size = size.small)
+    
+    if _s
+        max := math.max(_h, max)
+        min := math.min(_l, min)
+        mid := math.avg(max, min)
+        xt := true
+        xb := true
+
+        area.set_top(max)
+        area.set_rightbottom(bar_index, min)
+
+        if _lb
+            label.set_x(_id.lb, int(math.avg(_t, sbT))), label.set_y(_id.lb, max)
+
+        if _mml
+            _id.lnT.set_y1(max), _id.lnT.set_xy2(_t, max)
+            _id.lnB.set_y1(min), _id.lnB.set_xy2(_t, min)
+        
+        if _ml
+            _id.lnM.set_y1(mid), _id.lnM.set_xy2(_t, mid)
+        
+        if _ol 
+            _id.lnO.set_x2(_t)
+
+            if _olL
+                _id.lbO.set_x(_t)
+    
+    if not _s and _le and not _kz
+
+        if _mml
+            if xt 
+                if _h < _id.lnT.get_y1()
+                    _id.lnT.set_x2(_t)
+                else 
+                    _id.lnT.set_x2(_t)
+                    xt := false
+
+            if xb
+                if _l > _id.lnB.get_y1()
+                    _id.lnB.set_x2(_t)
+                else 
+                    _id.lnB.set_x2(_t)
+                    xb := false
+
+        if _ml
+            _id.lnM.set_x2(_t)
+
+method pDWM(DWM _id, _tC, _t, _o, _cl, _lbTX, _olL) =>
+    if _tC
+        label.delete(_id.lb)
+        _id.ln := line.new(_t, _o, _t, _o, xloc.bar_time, extend.none, color.new(_cl, 0), line.style_dotted, 1)
+
+        if _olL
+            _id.lb := label.new(_t, _o, _lbTX + '(' + str.tostring(_o, format.mintick) + ')', xloc.bar_time, yloc.price, color(na), label.style_label_left, color.new(_cl, 0), size.tiny)
+    else
+        _id.ln.set_x2(_t)
+
+        if _olL
+            _id.lb.set_x(_t)
+        na
+
+pOBB(_s, _o, _h, _l, _c, _i, _t, _st, _sb, _mx, _mn, _cOBb, _cBBb, _cOBa, _cBBa, _obS, _bbS, _obbM, _obbTX, _obbE, _obbD, _obbR) => 
+
+    var int sbI = 0, var bool xb = na, var bool xa = na//, var bool zb = na
+
+    if _s and not _s[1]
+        sbI := _i, xb := true, xa := true//, zb := true
+        
+        if _obbE
+            if bOB.size() > 0
+                for i = bOB.size() - 1 to 0
+                    bOB.remove(i)
+
+            if aOB.size() > 0
+                for i = aOB.size() - 1 to 0
+                    aOB.remove(i)
+
+            if bBB.size() > 0
+                for i = bBB.size() - 1 to 0
+                    bBB.remove(i)
+
+            if aBB.size() > 0
+                for i = aBB.size() - 1 to 0
+                    aBB.remove(i)
+
+    if _s
+        if _c[1] > _st.y and not _st.x and _st.i >= sbI
+            _st.x := true
+
+            minima = _mx[1]
+            maxima = _mn[1]
+            sBT = _t[1]
+
+            for i = 1 to (_i - _st.i) - 1
+                minima := math.min(_mn[i], minima)
+                maxima := minima == _mn[i] ? _mx[i] : maxima
+                sBT := minima == _mn[i] ? _t[i] : sBT
+            
+            bOB.unshift(OB.new(maxima, minima, sBT, 
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time, text = _obbTX ? 'OB' : '', text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center, text_color = color.new(_cOBb, 0)))) 
+            bBB.unshift(BB.new(
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time), 
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time, text = _obbTX ? 'BB' : '', text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center, text_color = color.new(_cBBb, 0))))
+
+        if _c[1] < _sb.y and not _sb.x and _st.i >= sbI 
+            _sb.x := true
+
+            minima = _mn[1]
+            maxima = _mx[1]
+            sBT = _t[1]
+
+            for i = 1 to (_i - _sb.i) - 1
+                maxima := math.max(_mx[i], maxima)
+                minima := maxima == _mx[i] ? _mn[i] : minima
+                sBT := maxima == _mx[i] ? _t[i] : sBT
+
+            aOB.unshift(OB.new(maxima, minima, sBT, 
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time, text = _obbTX ? 'OB' : '', text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center, text_color = color.new(_cOBa, 0)))) 
+            aBB.unshift(BB.new(
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time), 
+                         box.new(na, na, na, na, color(na), xloc = xloc.bar_time, text = _obbTX ? 'BB' : '', text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center, text_color = color.new(_cBBa, 0))))
+
+    if _obbE ? true : _s
+
+        if bOB.size() > 0
+            for i = bOB.size() - 1 to 0
+                ob = bOB.get(i)
+                bb = bBB.get(i)
+
+                if _obbR 
+                    if not ob.ext
+                        box.delete(ob.bxOB)
+
+                    if not bb.ext
+                        box.delete(bb.bxOB), box.delete(bb.bxBB)
+
+                if not bb.bb 
+                    if _obS and (_obbD == 'First' ? i == bOB.size() - 1 : true)
+                        ob.bxOB.set_lefttop(ob.obI, ob.top)
+                        ob.bxOB.set_rightbottom(_t, ob.btm)
+                        ob.bxOB.set_bgcolor((_obbD == 'Last' ? i == 0 ? _cOBb : color(na): _cOBb))
+                        ob.bxOB.set_text_color((_obbD == 'Last' ? i == 0 ? color.new(_cOBb, 0) : color(na): color.new(_cOBb, 0)))
+
+                    if math.min((_obbM ? _c[1] : _l[1]), _o[1]) < ob.btm
+                        bb.bb := true
+
+                        if _obS
+                            ob.bxOB.set_right(_t[1])
+                            ob.ext := false
+
+                        if _bbS and xb
+                            bb.bbI := _t[1]
+                            bb.bxBB.set_lefttop(bb.bbI, ob.top)
+                            bb.bxBB.set_rightbottom(_t, ob.btm)
+                            bb.bxBB.set_bgcolor(_cBBb)
+
+                            if not _obS or _obbR or not (_obbD == 'First' ? i == bOB.size() - 1 : true)
+                                bb.bxOB.set_lefttop(ob.obI, ob.top)
+                                bb.bxOB.set_rightbottom(bb.bbI, ob.btm)
+                                bb.bxOB.set_bgcolor(color(na))
+                                bb.bxOB.set_border_color(_cBBb)
+
+                            if _obbD == 'First'
+                                xb := false
+
+                            if _obbD == 'Last'
+                                bLS.push(bb.bbI)
+
+                else
+                    if (_obbM ? _c[1] : _h[1]) > ob.top
+                        bb.ext := false
+
+                    if _obS
+                        ob.bxOB.set_bgcolor((_obbD == 'Last' ? i == 0 ? _cOBb : color(na): _cOBb))
+                        ob.bxOB.set_text_color((_obbD == 'Last' ? i == 0 ? color.new(_cOBb, 0) : color(na): color.new(_cOBb, 0)))
+
+                    if _bbS and bb.ext
+                        bb.bxBB.set_right(_t)
+
+                    if _bbS
+                        if _obbD == 'Last' //and zb
+                            if i != 0
+                                bb.bxOB.set_lefttop(ob.obI, ob.top)
+                                bb.bxOB.set_rightbottom(bb.bbI, ob.btm)
+                                bb.bxOB.set_bgcolor(color(na))
+                                bb.bxOB.set_border_color(_cBBb)
+
+                            if bLS.max() != bb.bxBB.get_left()
+                                bb.bxBB.set_bgcolor(color(na))
+                                bb.bxBB.set_text_color(color(na))
+                                bb.bxOB.set_border_color(color(na))
+
+        //bLS.clear()
+
+        if aOB.size() > 0
+            for i = aOB.size() - 1 to 0
+                ob = aOB.get(i)
+                bb = aBB.get(i)
+
+                if _obbR 
+                    if not ob.ext
+                        box.delete(ob.bxOB)
+
+                    if not bb.ext
+                        box.delete(bb.bxOB), box.delete(bb.bxBB)
+
+                if not bb.bb 
+                    if _obS and (_obbD == 'First' ? i == aOB.size() - 1 : true)
+                        ob.bxOB.set_lefttop(ob.obI, ob.top)
+                        ob.bxOB.set_rightbottom(_t, ob.btm)
+                        ob.bxOB.set_bgcolor((_obbD == 'Last' ? i == 0 ? _cOBa : color(na) : _cOBa))
+                        ob.bxOB.set_text_color((_obbD == 'Last' ? i == 0 ? color.new(_cOBa, 0) : color(na): color.new(_cOBa, 0)))
+
+                    if math.max((_obbM ? _c[1] : _h[1]), _o[1]) > ob.top
+                        bb.bb := true
+
+                        if _obS
+                            ob.bxOB.set_right(_t[1])
+                            ob.ext := false
+
+                        if _bbS and xa
+                            bb.bbI := _t[1]
+                            bb.bxBB.set_lefttop(bb.bbI, ob.top)
+                            bb.bxBB.set_rightbottom(_t, ob.btm)
+                            bb.bxBB.set_bgcolor(_cBBa)
+
+                            if not _obS or _obbR or not (_obbD == 'First' ? i == aOB.size() - 1 : true)
+                                bb.bxOB.set_lefttop(ob.obI, ob.top)
+                                bb.bxOB.set_rightbottom(bb.bbI, ob.btm)
+                                bb.bxOB.set_bgcolor(color(na))
+                                bb.bxOB.set_border_color(_cBBa)
+                            
+                            if _obbD == 'First'
+                                xa := false
+
+                            if _obbD == 'Last'
+                                aLS.push(bb.bbI)
+                else
+                    if (_obbM ? _c[1] : _l[1]) < ob.btm
+                        bb.ext := false
+
+                    if _obS
+                        ob.bxOB.set_bgcolor((_obbD == 'Last' ? i == 0 ? _cOBa : color(na): _cOBa))
+                        ob.bxOB.set_text_color((_obbD == 'Last' ? i == 0 ? color.new(_cOBa, 0) : color(na): color.new(_cOBa, 0)))
+
+                    if _bbS and bb.ext 
+                        bb.bxBB.set_right(_t)
+                    
+                    if _bbS
+                        if _obbD == 'Last'
+                            if i != 0
+                                bb.bxOB.set_lefttop(ob.obI, ob.top)
+                                bb.bxOB.set_rightbottom(bb.bbI, ob.btm)
+                                bb.bxOB.set_bgcolor(color(na))
+                                bb.bxOB.set_border_color(_cBBa)
+
+                            if aLS.max() != bb.bxBB.get_left()
+                                bb.bxBB.set_bgcolor(color(na))
+                                bb.bxBB.set_text_color(color(na))
+                                bb.bxOB.set_border_color(color(na))
+
+    else if not _obbE
+        if bOB.size() > 0
+            for i = bOB.size() - 1 to 0
+                bOB.remove(i)
+
+        if aOB.size() > 0
+            for i = aOB.size() - 1 to 0
+                aOB.remove(i)
+
+        if bBB.size() > 0
+            for i = bBB.size() - 1 to 0
+                bBB.remove(i)
+
+        if aBB.size() > 0
+            for i = aBB.size() - 1 to 0
+                aBB.remove(i)
+        na
+
+
+// Calculations - Killzones
+kzO = dwmO == 'Killzones'
+
+kz.killzones(nyam    and timeframe.isintraday, inKZ, b.o, b.h, b.l, b.c, b.t, nyC  , nyST  , kzMML, kzML, kzLB, kzLE, kzO, dwmC, dwmL, nyC)
+kz.killzones(nyl    and timeframe.isintraday, inKZ, b.o, b.h, b.l, b.c, b.t, nyC  , nylST  , kzMML, kzML, kzLB, kzLE, kzO, dwmC, dwmL, nyC)
+kz.killzones(ldnO  and timeframe.isintraday, inKZ, b.o, b.h, b.l, b.c, b.t, ldnOC, ldnOST, kzMML, kzML, kzLB, kzLE, kzO, dwmC, dwmL, ldnOC)
+kz.killzones(ldnC  and timeframe.isintraday, inKZ, b.o, b.h, b.l, b.c, b.t, ldnCC, ldnCST, kzMML, kzML, kzLB, kzLE, kzO, dwmC, dwmL, ldnCC)
+kz.killzones(asian and timeframe.isintraday, inKZ, b.o, b.h, b.l, b.c, b.t, asC  , asST  , kzMML, kzML, kzLB, kzLE, kzO, dwmC, dwmL, asC)
+
+[xChg, xTxt] = switch dwmO
+    'the Day'   => [timeframe.change('D'), 'DO']
+    'the Week'  => [timeframe.change('W'), 'WO']
+    'the Month' => [timeframe.change('M'), 'MO']
+
+if not kzO and timeframe.isintraday and tfM <= kzSH and isWithinDays
+    dwm.pDWM(xChg, b.t, b.o, dwmC, xTxt, dwmL)
+
+bgcolor(dwmS and not kzO and timeframe.isintraday and tfM <= kzSH and isWithinDays ? xChg ? dwmC : na : na)
+
+
+// Calculations - Order Blocks & Breaker Blocks
+
+[top, btm] = swings(obbLN)
+max = useBody ? math.max(b.c, b.o) : b.h
+min = useBody ? math.min(b.c, b.o) : b.l
+
+if (obSH or bbSH) and isWithinDays
+    pOBB(inKZ, b.o, b.h, b.l, b.c, b.i, b.t, top, btm, max, min, bullOC, bullBC, bearOC, bearBC, obSH, bbSH, obbMP, obbTX, obbEX, obbSH, obbR)
+
+//-----------------------------------------------------------------------------}
+
+//@version=6
+//indicator("RKY BISI SIBI OB + BOS/CHoCH", overlay=true, max_bars_back=5000, max_boxes_count=1000, max_lines_count=500, max_labels_count=500)
+
+// 🛠 GENERAL SETTINGS
+generalSettings = "═══════ GENERAL SETTINGS ═══════"
+maxDay = input.int(50, 'Plot Last N Days', minval = 1, group = generalSettings) // Filter for last N days
+lookbackBars = input.int(group=generalSettings, defval=5000, title="Lookback Bars", minval=1, maxval=50000)
+maxBoxes = input.int(group=generalSettings, defval=500, title="Max PD Arrays", minval=1, maxval=5000)
+
+// Time filter logic
+isWithinDay = (timenow - time) <= (maxDay * 24 * 60 * 60 * 1000)
+
+getLineStyle(lineOption) =>
+    lineOption == "┈" ? line.style_dotted : lineOption == "╌" ? line.style_dashed : line.style_solid
+
+get_structure_highest_bar(lookback) =>
+    var int idx = 0
+    maxBar = bar_index > lookback ? ta.highestbars(high, lookback) : ta.highestbars(high, bar_index + 1)
+
+    for i = 0 to lookback - 1 by 1
+        if high[i+1] > high[i+2] and high[i] <= high[i+1] and ((i+1) * -1) >= maxBar
+            idx := (i+1) * -1
+            
+    idx := idx == 0 ? maxBar : idx 
+
+get_structure_lowest_bar(lookback) =>
+    var int idx = 0
+    minBar = bar_index > lookback ? ta.lowestbars(low, lookback) : ta.lowestbars(low, bar_index + 1)
+
+    for i = 0 to lookback - 1 by 1
+        if low[i+1] < low[i+2] and low[i] >= low[i+1]  and ((i+1) * -1) >= minBar
+            idx := (i+1) * -1
+            
+    idx := idx == 0 ? minBar : idx 
+
+is_structure_high_broken(_highStructBreakPrice, _structureHigh, _structureHighStartIndex, _structureDirection) =>
+    var bool res = false
+
+    if (_highStructBreakPrice > _structureHigh and  bar_index[1] >  _structureHighStartIndex) or (_structureDirection == 1 and _highStructBreakPrice > _structureHigh)
+        res := true
+    else
+        res := false
+
+    res
+
+// Fear Value Gap
+isFvgToShow = input(true, title='Display FVG', group="Fear Value Gap")
+bullishFvgColor = input(color.new(color.green, 50), 'Bullish FVG Color', group="Fear Value Gap")
+bearishFvgColor = input(color.new(color.red, 50), 'Bearish FVG Color', group="Fear Value Gap")
+mitigatedFvgColor = input(color.new(color.gray, 50), 'Mitigated FVG Color', group="Fear Value Gap")
+fvgHistoryNbr = input.int(2, 'Number of FVG to show', minval=1, maxval=50)
+isMitigatedFvgToReduce = input(true, title='Reduce mitigated FVG', group="Fear Value Gap")
+
+// Draw FVG into graph
+FVGDraw(_boxes, _fvgTypes, _isFvgMitigated, _fvgLabels) => 
+    // Loop into all values of the array
+    if array.size(_boxes) > 0
+        for i = array.size(_boxes) - 1 to 0
+            value = array.get(_boxes, i)
+            
+            // Processing bullish FVG
+            if(array.get(_fvgTypes, i))
+
+                // Check if FVG has been totally mitigated
+                if(low <= box.get_bottom(value))
+                    array.remove(_boxes, i)
+                    array.remove(_fvgTypes, i)
+                    array.remove(_isFvgMitigated, i)
+                    label.delete(array.get(_fvgLabels, i))
+                    array.remove(_fvgLabels, i)
+                    box.delete(value)
+                else 
+                    if(low < box.get_top((value)))
+                        box.set_bgcolor(value, mitigatedFvgColor)    
+
+                        // Mitigated FVG Alert
+                        if(not(array.get(_isFvgMitigated, i)))
+                            alert("FVG has been mitigated", alert.freq_once_per_bar)
+                            array.set(_isFvgMitigated, i, true)
+
+                        // Reduce FVG if needed
+                        if(isMitigatedFvgToReduce)
+                            box.set_top(value, low)
+
+                    box.set_right(value, bar_index)
+                    label.set_x(array.get(_fvgLabels, i), (box.get_left(value) + box.get_right(value)) / 2 )
+                    label.set_y(array.get(_fvgLabels, i), box.get_top(value) - (box.get_top(value) - box.get_bottom(value)) / 2)
+
+            // Processing bearish FVG
+            else
+
+                // Check if FVG has been mitigated
+                if(high >= box.get_top(value))
+                    array.remove(_boxes, i)
+                    array.remove(_fvgTypes, i)
+                    array.remove(_isFvgMitigated, i)
+                    label.delete(array.get(_fvgLabels, i))
+                    array.remove(_fvgLabels, i)
+                    box.delete(value)
+                else
+                    if(high > box.get_bottom((value)))
+                        box.set_bgcolor(value, mitigatedFvgColor)    
+
+                        // Mitigated FVG Alert
+                        if(not(array.get(_isFvgMitigated, i)))
+                            alert("FVG has been mitigated", alert.freq_once_per_bar)
+                            array.set(_isFvgMitigated, i, true)
+
+                        // Reduce FVG if needed
+                        if(isMitigatedFvgToReduce)
+                            box.set_bottom(value, high)
+
+                    box.set_right(value, bar_index)
+                    label.set_x(array.get(_fvgLabels, i), (box.get_left(value) + box.get_right(value)) / 2 )
+                    label.set_y(array.get(_fvgLabels, i), box.get_top(value) - (box.get_top(value) - box.get_bottom(value)) / 2)
+
+// Arrays variable
+var array<line> structureLines = array.new_line(0)
+var array<label> structureLabels = array.new_label(0)
+var array<box>   fvgBoxes = array.new_box(0)
+var array<bool> fvgTypes = array.new_bool(0)
+var array<label> fvgLabels = array.new_label(0)
+var array<bool> isFvgMitigated = array.new_bool(0)
+
+// ==========================================================================================
+//                                FAIR VALUE GAP FINDER PROCESSING                                                                        
+// ==========================================================================================
+// Define FVG type
+isBullishFVG = high[3] < low[1]
+isBearishFVG = low[3] > high[1]
+
+// Bullish FVG process
+if(isBullishFVG and isFvgToShow and isWithinDay)
+    // Add FVG into FVG's array
+    box _box = box.new(left=bar_index - 2, top=low[1], right=bar_index[1], bottom=high[3], border_style=line.style_solid, border_width=1, bgcolor=bullishFvgColor, border_color=color.new(color.green, 100))
+    label _label = label.new(math.ceil((_box.get_left() + _box.get_right()) / 2), _box.get_top() - (_box.get_top() - _box.get_bottom()) / 2, text = "FVG", style = label.style_none, textcolor = color.white)    
+    array.push(fvgBoxes, _box)
+    array.push(fvgTypes, true)
+    array.push(isFvgMitigated, false)
+    array.push(fvgLabels, _label)
+
+    // Check if FVG to show is upper than user parameter
+    if(array.size(fvgBoxes) > fvgHistoryNbr + 1)
+        // Delete the FVG and its index from arrays
+        box.delete(array.get(fvgBoxes, 0))
+        label.delete(array.get(fvgLabels, 0))
+        array.remove(fvgLabels, 0)
+        array.remove(fvgBoxes, 0)
+        array.remove(fvgTypes, 0)
+        array.remove(isFvgMitigated, 0)
+
+// Bearish FVG process
+if(isBearishFVG and isFvgToShow and isWithinDay)
+    // Add FVG into FVG's array
+    box _box = box.new(left=bar_index - 2, top=low[3], right=bar_index[1], bottom=high[1], border_style=line.style_solid, border_width=1, bgcolor=bearishFvgColor, border_color=color.new(color.red, 100))
+    label _label = label.new(math.ceil((_box.get_left() + _box.get_right()) / 2), _box.get_top() - (_box.get_top() - _box.get_bottom()) / 2, text = "FVG", style = label.style_none, textcolor = color.white) 
+    array.push(fvgBoxes, _box)
+    array.push(fvgTypes, false)
+    array.push(isFvgMitigated, false)
+    array.push(fvgLabels, _label)
+
+    // Check if FVG to show is upper than user parameter
+    if(array.size(fvgBoxes) > fvgHistoryNbr + 1)
+        // Delete the FVG and its index from arrays
+        box.delete(array.get(fvgBoxes, 0))
+        label.delete(array.get(fvgLabels, 0))
+        array.remove(fvgLabels, 0)
+        array.remove(fvgBoxes, 0)
+        array.remove(fvgTypes, 0)
+        array.remove(isFvgMitigated, 0)
+
+// Draw FVG
+FVGDraw(fvgBoxes, fvgTypes, isFvgMitigated, fvgLabels)
+
+// 🛠 DISPLACEMENT CANDLE
+dispSettings       = "═══════ DISPLACEMENT CANDLE ═══════"
+enableDisplacement = input.bool (group=dispSettings, defval=true, title="Show displacement candles?")
+bullDispColor      = input.color(group=dispSettings, defval=color.rgb(119, 193, 253), title="Bullish displacement color")
+bearDispColor      = input.color(group=dispSettings, defval=color.rgb(252, 188, 94),  title="Bearish displacement color")
+
+// 🛠 BOS / CHoCH SETTINGS
+structSettings = "═══════ BOS / CHoCH ═══════"
+showStruct       = input.bool  (group=structSettings, defval=false,  title="Show BOS / CHoCH?")
+structSwingLen   = input.int   (group=structSettings, defval=20,     title="Swing Length", minval=1, maxval=50)
+bosColorBull     = input.color (group=structSettings, defval=color.green, title="BOS Bull color")
+bosColorBear     = input.color (group=structSettings, defval=color.red,   title="BOS Bear color")
+chochColorBull   = input.color (group=structSettings, defval=color.green, title="CHoCH Bull color")
+chochColorBear   = input.color (group=structSettings, defval=color.red,   title="CHoCH Bear color")
+structLineWidth  = input.int   (group=structSettings, defval=1,     title="Line width", minval=1, maxval=4)
+
+// 📊 STRUCTURAL CORE (BOS / CHOCH / FLIP REVERSALS)
+var int   structDir      = 0      // 1 = bullish, -1 = bearish, 0 = undefined
+var float lastSwingHigh  = na
+var float lastSwingLow   = na
+var int   lastSwingHighBar = na
+var int   lastSwingLowBar  = na
+
+// 🎯 HELPER FUNCTIONS
+isBarInRange() =>
+    bar_index >= bar_index - lookbackBars
+
+candleHigh(touchMode) =>
+    touchMode == "Body" ? math.max(open, close) : high
+
+candleLow(touchMode) =>
+    touchMode == "Body" ? math.min(open, close) : low
+
+lineStyleFromString(s) =>
+    s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+
+// Draw or update a persistent horizontal line with label
+drawLevel(enabled, price, lColor, lStyle, lLabel, existingLine) =>
+    newLine = existingLine
+    if enabled and not na(price) and isWithinDay
+        if na(existingLine)
+            newLine := line.new(
+                 x1=bar_index, y1=price,
+                 x2=bar_index + 1, y2=price,
+                 color=lColor,
+                 style=lineStyleFromString(lStyle),
+                 width=1,
+                 extend=extend.right)
+            label.new(
+                 x=bar_index, y=price,
+                 text=lLabel,
+                 color=color.new(color.black, 100),
+                 textcolor=lColor,
+                 style=label.style_label_right,
+                 size=size.small)
+        else
+            line.set_y1(existingLine, price)
+            line.set_y2(existingLine, price)
+            line.set_color(existingLine, lColor)
+            line.set_style(existingLine, lineStyleFromString(lStyle))
+    newLine
+
+// 📊 DISPLACEMENT CANDLE DETECTOR
+var float _dispLastHigh    = na
+var float _dispLastLow     = na
+var bool  _dispBullFired   = false
+var bool  _dispBearFired   = false
+
+_dispSwingH = ta.pivothigh(high, structSwingLen, structSwingLen)
+_dispSwingL = ta.pivotlow (low,  structSwingLen, structSwingLen)
+
+// Mise à jour du dernier swing confirmé
+if not na(_dispSwingH)
+    _dispLastHigh  := _dispSwingH
+    _dispBullFired := false   
+
+if not na(_dispSwingL)
+    _dispLastLow   := _dispSwingL
+    _dispBearFired := false
+
+// Cassure haussière
+_isBullDispBreak = enableDisplacement and not na(_dispLastHigh) and close > _dispLastHigh and not _dispBullFired
+
+// Cassure baissière
+_isBearDispBreak = enableDisplacement and not na(_dispLastLow) and close < _dispLastLow and not _dispBearFired
+
+if _isBullDispBreak
+    _dispBullFired := true
+
+if _isBearDispBreak
+    _dispBearFired := true
+
+barcolor(enableDisplacement and isWithinDay ? (_isBullDispBreak ? color.new(bullDispColor, 0) : _isBearDispBreak ? color.new(bearDispColor, 0) : na) : na)
+
+// 📊 BOS / CHoCH
+swingH    = ta.pivothigh(high, structSwingLen, structSwingLen)
+swingL    = ta.pivotlow (low,  structSwingLen, structSwingLen)
+pivotHBar = bar_index - structSwingLen
+pivotLBar = bar_index - structSwingLen
+
+// Historical Reference Fields for Case 2 Double-Tap Sweeps
+var float initialTestLow  = na
+var float initialTestHigh = na
+
+if showStruct
+    // Mise à jour des pivots confirmés
+    if not na(swingH)
+        lastSwingHigh    := swingH
+        lastSwingHighBar := pivotHBar
+
+    if not na(swingL)
+        lastSwingLow    := swingL
+        lastSwingLowBar := pivotLBar
+
+    // ── Cassure haussière ──
+    if not na(lastSwingHigh) and not na(lastSwingHighBar)
+        bullBreak = close > lastSwingHigh and close[1] <= lastSwingHigh[1]
+        if bullBreak
+            if isWithinDay
+                lColor = structDir == 1 ? bosColorBull : chochColorBull
+                lText  = structDir == 1 ? "bos"        : "ChoCH"
+                line.new(lastSwingHighBar, lastSwingHigh, bar_index, lastSwingHigh, color=lColor, style=line.style_solid, width=structLineWidth)
+                label.new(bar_index, lastSwingHigh, lText, color=color.new(color.black, 100), textcolor=lColor, style=label.style_label_lower_right, size=size.small)
+        
+            initialTestLow  := na
+            structDir       := 1
+            lastSwingHigh    := na
+            lastSwingHighBar := na
+
+    // ── Cassure baissière ──
+    if not na(lastSwingLow) and not na(lastSwingLowBar)
+        bearBreak = close < lastSwingLow and close[1] >= lastSwingLow[1]
+        if bearBreak
+            if isWithinDay
+                lColor = structDir == -1 ? bosColorBear : chochColorBear
+                lText  = structDir == -1 ? "bos"        : "ChoCH"
+                line.new(lastSwingLowBar, lastSwingLow, bar_index, lastSwingLow, color=lColor, style=line.style_solid, width=structLineWidth)
+                label.new(bar_index, lastSwingLow, lText, color=color.new(color.black, 100), textcolor=lColor, style=label.style_label_upper_right, size=size.small)
+        
+            initialTestHigh := na
+            structDir       := -1
+            lastSwingLow    := na
+            lastSwingLowBar := na
+
+// 🎯 INTERSECTIONS, RETRACEMENTS & SWEEP ENGINE
+isBullishSweepPattern = low < low[1]
+isBearishSweepPattern = high > high[1]
+
+if na(initialTestLow)
+    initialTestLow := low
+if na(initialTestHigh)
+    initialTestHigh := high
+
+isCase2BullSweep = not na(initialTestLow) and low < initialTestLow
+isCase2BearSweep = not na(initialTestHigh) and high > initialTestHigh
+
+validBullSweep = (isBullishSweepPattern or isCase2BullSweep)
+validBearSweep = (isBearishSweepPattern or isCase2BearSweep)
+
+//------------
+
+//--
+//@version=6
+//indicator("RKY indicator", overlay=true, max_lines_count=500, max_bars_back=5000, max_boxes_count=500, max_labels_count=500)
+
+// ========== INPUTS ==========
+atrPeriod   = input.int(10, "ATR Period", minval=1, group="⚙️ Supertrend")
+factor      = input.float(3.0, "Factor", minval=0.1, step=0.1, group="⚙️ Supertrend")
+
+maType            = input.string("EMA", "MA Type", options=["EMA", "SMA"], group="⚙️ Braid Filter")
+Period1           = input.int(3,  "First Period",  group="⚙️ Braid Filter")
+Period2           = input.int(7,  "Second Period", group="⚙️ Braid Filter")
+Period3           = input.int(14, "Third Period", group="⚙️ Braid Filter")
+PipsMinSepPercent = input.int(40, "Minimum Separation % (ATR Based)", group="⚙️ Braid Filter")
+
+pvtLength = input.int(20, "Pivot Length", minval=1, group="⚙️ Pivot")
+
+// ========== Secondary Indicator Settings ==========
+sdLength2  = input.int(14, "Supply/Demand Length", group="⚙️ Secondary Indicator")
+rsi2Upper  = input.int(55, "RSI Upper Level", minval=1, maxval=100, group="⚙️ Secondary Indicator")
+rsi2Lower  = input.int(45, "RSI Lower Level", minval=1, maxval=100, group="⚙️ Secondary Indicator")
+tblSize2   = input.string("Normal", "Text Size", options=["Tiny", "Small", "Normal", "Large"], group="⚙️ Secondary Indicator")
+
+getSize(s) =>
+    s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Normal" ? size.normal : size.large
+
+tSize2 = getSize(tblSize2)
+
+// ========== Tools Settings ==========
+settings_tools  = 'Tools ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+showFVG         = input.bool(true,  'Show Liquidity Boxes',         group = settings_tools)
+maxBoxes1       = input.int(1, 'Number of Liquidity Boxes', minval=1, maxval=10, group = settings_tools)
+showOB          = input.bool(true,  'Show Supply & Demand Zones',    group = settings_tools)
+zigzagLen       = input.int(9, 'ZigZag Length', group = settings_tools)
+numberObShow    = input.int(1, 'Number of Supply/Demand Zones', minval=1, maxval=10, group = settings_tools)
+bearishOrderblockColor = input.color(color.new(#f36767, 54), title='Supply Zone Color', group = settings_tools)
+bullishOrderblockColor = input.color(color.new(#a8f373, 61), title='Demand Zone Color', group = settings_tools)
+
+settings_autofibo = 'Auto Fibonacci ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+FPeriod           = input.int(85, title='Fibo Period', group=settings_autofibo)
+
+// ========== Supertrend Labels Settings ==========
+st_lbl_atrPeriod = input.int(10,   "ATR Period", minval=1,   group="Supertrend Labels")
+st_lbl_factor    = input.float(3.0, "Factor",    minval=0.1, step=0.1, group="Supertrend Labels")
+
+// ========== TYPES ==========
+type VolumeData
+    float totalVol
+
+type orderblock
+    float      value
+    int        barStart
+    int        barEnd
+    box        block
+    label      lbl
+    label      signalLbl
+    bool       broken
+    VolumeData volumeData
+
+// ========== CONSTANTS & VISUALS ==========
+contract  = true
+closeOnly = true
+fvgtra    = 80
+colUp     = color.red
+colDn     = color.green
+liqWidth  = 0.3
+atr       = ta.atr(14)
+noColor   = #00000000
+
+// ========== SECONDARY INDICATOR CALCULATIONS ==========
+demandPressure2 = close > open ? (close - open) * volume : 0.0
+supplyPressure2 = close < open ? (open - close) * volume : 0.0
+avgDemand2      = ta.sma(demandPressure2, sdLength2)
+avgSupply2      = ta.sma(supplyPressure2, sdLength2)
+totalPressure2  = avgDemand2 + avgSupply2
+demandPerc2     = totalPressure2 > 0 ? (avgDemand2 / totalPressure2) * 100 : 50.0
+supplyPerc2     = totalPressure2 > 0 ? (avgSupply2 / totalPressure2) * 100 : 50.0
+rsi2            = ta.rsi(close, 14)
+
+// ========== SUPERTREND ==========
+[supertrend, direction] = ta.supertrend(factor, atrPeriod)
+bull  = direction < 0
+
+// ========== BRAID FILTER ==========
+ma(type, src_ma, len) => type == "SMA" ? ta.sma(src_ma, len) : ta.ema(src_ma, len)
+ma1 = ma(maType, close, Period1)
+ma2 = ma(maType, open,  Period2)
+ma3 = ma(maType, close, Period3)
+
+dif    = math.max(math.max(ma1,ma2),ma3) - math.min(math.min(ma1,ma2),ma3)
+filter = ta.atr(14) * PipsMinSepPercent / 100
+
+BraidColor = ma1 > ma2 and dif > filter ? color.green : ma2 > ma1 and dif > filter ? color.red : color.gray
+isCall     = BraidColor == color.green
+isPut      = BraidColor == color.red
+isSideways = not isCall and not isPut
+
+var label bullLabel = na
+var label bearLabel = na
+
+if bull and not bull[1]
+    if not na(bearLabel)
+        label.delete(bearLabel)
+    bullLabel := label.new(bar_index, supertrend, "Positive", style=label.style_label_up, color=color.new(color.green, 80), textcolor=color.white, size=size.normal)
+
+if not bull and bull[1]
+    if not na(bullLabel)
+        label.delete(bullLabel)
+    bearLabel := label.new(bar_index, supertrend, "Negative", style=label.style_label_down, color=color.new(color.red, 80), textcolor=color.white, size=size.normal)
+
+// ========== PIVOTS ==========
+pvtHigh = ta.pivothigh(pvtLength, pvtLength)
+pvtLow  = ta.pivotlow(pvtLength, pvtLength)
+
+var label lastHigh     = na
+var label lastLow      = na
+var label lastHighTemp = na
+var label lastLowTemp  = na
+
+pvtLengthTemp = 3
+pvtHighTemp   = ta.pivothigh(pvtLengthTemp, pvtLengthTemp)
+pvtLowTemp    = ta.pivotlow(pvtLengthTemp, pvtLengthTemp)
+
+var float pvtHigh1Temp = 0.
+var float pvtLow1Temp  = 0.
+
+if not na(pvtHigh)
+    label.delete(lastHigh)
+    label.delete(lastHighTemp)
+    lastHigh := label.new(bar_index[pvtLength], pvtHigh, "▼", xloc.bar_index, yloc.price, noColor, label.style_label_down, #e8bcbc, size.normal, text.align_center, "Pivot High · " + str.tostring(pvtHigh, format.mintick))
+
+if not na(pvtLow)
+    label.delete(lastLow)
+    label.delete(lastLowTemp)
+    lastLow := label.new(bar_index[pvtLength], pvtLow, "▲", xloc.bar_index, yloc.price, noColor, label.style_label_up, #b3c9f5, size.normal, text.align_center, "Pivot Low · " + str.tostring(pvtLow, format.mintick))
+
+if not na(pvtHighTemp)
+    if pvtHighTemp > pvtHigh1Temp
+        label.delete(lastHighTemp)
+        lastHighTemp := label.new(bar_index[pvtLengthTemp], pvtHighTemp, "●\n▼", xloc.bar_index, yloc.price, noColor, label.style_label_down, #284aa9, size.normal, text.align_center, "Temporary Pivot High · " + str.tostring(pvtHighTemp, format.mintick) + "\n⚠ Subject to repaint")
+    pvtHigh1Temp := pvtHighTemp
+
+if high > pvtHigh1Temp
+    label.delete(lastHighTemp)
+
+if not na(pvtLowTemp)
+    if pvtLowTemp < pvtLow1Temp
+        label.delete(lastLowTemp)
+        lastLowTemp := label.new(bar_index[pvtLengthTemp], pvtLowTemp, "▲\n●", xloc.bar_index, yloc.price, noColor, label.style_label_up, #284aa9, size.normal, text.align_center, "Temporary Pivot Low · " + str.tostring(pvtLowTemp, format.mintick) + "\n⚠ Subject to repaint")
+    pvtLow1Temp := pvtLowTemp
+
+if low < pvtLow1Temp
+    label.delete(lastLowTemp)
+
+// ========== FAIR VALUE GAPS ==========
+var array<box>   fvgDnAll = array.new<box>()
+var array<box>   fvgUpAll = array.new<box>()
+var array<box>   liqDnBox = array.new<box>()
+var array<box>   liqUpBox = array.new<box>()
+var array<label> liqDnLab = array.new<label>()
+var array<label> liqUpLab = array.new<label>()
+var array<bool>  liqDnHit = array.new<bool>()
+var array<bool>  liqUpHit = array.new<bool>()
+var array<bool>  liqDnVis = array.new<bool>()
+var array<bool>  liqUpVis = array.new<bool>()
+
+fvg(direction) =>
+    var fvgMat      = matrix.new<float>(5)
+    var fvgDrawings = array.new<box>()
+    fvgDrawings.clear()
+    fvgMat.add_col(0, array.from(math.sign(close - open), close, high, low, float(time)))
+    if fvgMat.columns() > 3
+        fvgMat.remove_col(fvgMat.columns() - 1)
+    if fvgMat.row(0).sum() == direction
+        getDir = math.sign(direction)
+        [y, y1] = switch getDir
+            -1 => [fvgMat.get(3, 2), fvgMat.get(2, 0)]
+            =>    [fvgMat.get(3, 0), fvgMat.get(2, 2)]
+        col = color.new(color.black, 100)
+        // The browser engine returns no box inside request.security re-runs.
+        fvgBox = box.new(int(fvgMat.get(4, 1)), y, last_bar_time, y1, xloc=xloc.bar_time, border_color=col, bgcolor=col)
+        if not na(fvgBox)
+            fvgDrawings.push(fvgBox)
+    fvgDrawings
+
+if showFVG
+    newDn = fvg(-3)
+    newUp = fvg(3)
+    if newDn.size() > 0
+        for b in newDn
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            midY   = (top + bot) / 2
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            b.set_bgcolor(color.new(colDn, fvgtra))
+            b.set_border_color(color.new(colDn, fvgtra))
+            fvgDnAll.push(b)
+            liqDnBox.push(box.new(liqL, top, rgt, bot, xloc=xloc.bar_time, border_color=color.new(color.white, 50), bgcolor=color.new(colDn, 50)))
+            liqDnLab.push(label.new(liqL, midY, text="Liquidity", xloc=xloc.bar_time, color=noColor, textcolor=color.white, style=label.style_label_right, size=size.small))
+            liqDnHit.push(false)
+            liqDnVis.push(true)
+    if newUp.size() > 0
+        for b in newUp
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            midY   = (top + bot) / 2
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            b.set_bgcolor(color.new(colUp, fvgtra))
+            b.set_border_color(color.new(colUp, fvgtra))
+            fvgUpAll.push(b)
+            liqUpBox.push(box.new(liqL, top, rgt, bot, xloc=xloc.bar_time, border_color=color.new(color.white, 50), bgcolor=color.new(colUp, 50)))
+            liqUpLab.push(label.new(liqL, midY, text="Liquidity", xloc=xloc.bar_time, color=noColor, textcolor=color.white, style=label.style_label_right, size=size.small))
+            liqUpHit.push(false)
+            liqUpVis.push(true)
+    if fvgDnAll.size() > 0
+        for i = fvgDnAll.size() - 1 to 0
+            b = fvgDnAll.get(i)
+            if high >= b.get_top()
+                box.delete(b)
+                fvgDnAll.remove(i)
+                box.delete(liqDnBox.get(i))
+                liqDnBox.remove(i)
+                label.delete(liqDnLab.get(i))
+                liqDnLab.remove(i)
+                liqDnHit.remove(i)
+                liqDnVis.remove(i)
+            else if contract and high > b.get_bottom()
+                b.set_bottom(high)
+    if fvgUpAll.size() > 0
+        for i = fvgUpAll.size() - 1 to 0
+            b = fvgUpAll.get(i)
+            if low <= b.get_bottom()
+                box.delete(b)
+                fvgUpAll.remove(i)
+                box.delete(liqUpBox.get(i))
+                liqUpBox.remove(i)
+                label.delete(liqUpLab.get(i))
+                liqUpLab.remove(i)
+                liqUpHit.remove(i)
+                liqUpVis.remove(i)
+            else if contract and low < b.get_top()
+                b.set_top(low)
+    if fvgDnAll.size() > 0
+        for i = 0 to fvgDnAll.size() - 1
+            b      = fvgDnAll.get(i)
+            lb     = liqDnBox.get(i)
+            ll     = liqDnLab.get(i)
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            midY   = (top + bot) / 2
+            lb.set_lefttop(liqL, top)
+            lb.set_rightbottom(rgt, bot)
+            ll.set_xy(liqL, midY)
+            if not liqDnHit.get(i)
+                if close >= bot and close <= top
+                    liqDnHit.set(i, true)
+                    ll.set_text("✓ Liquidity Taken")
+                    ll.set_textcolor(color.yellow)
+    if fvgUpAll.size() > 0
+        for i = 0 to fvgUpAll.size() - 1
+            b      = fvgUpAll.get(i)
+            lb     = liqUpBox.get(i)
+            ll     = liqUpLab.get(i)
+            top    = b.get_top()
+            bot    = b.get_bottom()
+            rgt    = b.get_right()
+            lft    = b.get_left()
+            totalW = rgt - lft
+            liqL   = rgt - int(totalW * liqWidth)
+            midY   = (top + bot) / 2
+            lb.set_lefttop(liqL, top)
+            lb.set_rightbottom(rgt, bot)
+            ll.set_xy(liqL, midY)
+            if not liqUpHit.get(i)
+                if close >= bot and close <= top
+                    liqUpHit.set(i, true)
+                    ll.set_text("✓ Liquidity Taken")
+                    ll.set_textcolor(color.yellow)
+    if closeOnly and barstate.islast
+        if fvgDnAll.size() > 0
+            for i = 0 to fvgDnAll.size() - 1
+                fvgDnAll.get(i).set_bgcolor(color.new(color.black, 100))
+                fvgDnAll.get(i).set_border_color(color.new(color.black, 100))
+                liqDnBox.get(i).set_bgcolor(color.new(color.black, 100))
+                liqDnBox.get(i).set_border_color(color.new(color.black, 100))
+                liqDnLab.get(i).set_textcolor(color.new(color.white, 100))
+                liqDnVis.set(i, false)
+        if fvgUpAll.size() > 0
+            for i = 0 to fvgUpAll.size() - 1
+                fvgUpAll.get(i).set_bgcolor(color.new(color.black, 100))
+                fvgUpAll.get(i).set_border_color(color.new(color.black, 100))
+                liqUpBox.get(i).set_bgcolor(color.new(color.black, 100))
+                liqUpBox.get(i).set_border_color(color.new(color.black, 100))
+                liqUpLab.get(i).set_textcolor(color.new(color.white, 100))
+                liqUpVis.set(i, false)
+        if fvgDnAll.size() > 0
+            distsDn = array.new_float()
+            for i = 0 to fvgDnAll.size() - 1
+                distsDn.push(math.abs(close - fvgDnAll.get(i).get_bottom()))
+            for n = 0 to math.min(maxBoxes1 - 1, fvgDnAll.size() - 1)
+                idx = array.indexof(distsDn, array.min(distsDn))
+                fvgDnAll.get(idx).set_bgcolor(color.new(colDn, fvgtra))
+                fvgDnAll.get(idx).set_border_color(color.new(colDn, fvgtra))
+                liqDnBox.get(idx).set_bgcolor(color.new(colDn, 50))
+                liqDnBox.get(idx).set_border_color(color.new(color.white, 50))
+                if liqDnHit.get(idx)
+                    liqDnLab.get(idx).set_textcolor(color.yellow)
+                else
+                    liqDnLab.get(idx).set_textcolor(color.white)
+                liqDnVis.set(idx, true)
+                array.set(distsDn, idx, 1e10)
+        if fvgUpAll.size() > 0
+            distsUp = array.new_float()
+            for i = 0 to fvgUpAll.size() - 1
+                distsUp.push(math.abs(close - fvgUpAll.get(i).get_top()))
+            for n = 0 to math.min(maxBoxes1 - 1, fvgUpAll.size() - 1)
+                idx = array.indexof(distsUp, array.min(distsUp))
+                fvgUpAll.get(idx).set_bgcolor(color.new(colUp, fvgtra))
+                fvgUpAll.get(idx).set_border_color(color.new(colUp, fvgtra))
+                liqUpBox.get(idx).set_bgcolor(color.new(colUp, 50))
+                liqUpBox.get(idx).set_border_color(color.new(color.white, 50))
+                if liqUpHit.get(idx)
+                    liqUpLab.get(idx).set_textcolor(color.yellow)
+                else
+                    liqUpLab.get(idx).set_textcolor(color.white)
+                liqUpVis.set(idx, true)
+                array.set(distsUp, idx, 1e10)
+
+if not showFVG and barstate.islast
+    if fvgDnAll.size() > 0
+        for i = 0 to fvgDnAll.size() - 1
+            fvgDnAll.get(i).set_bgcolor(color.new(color.black, 100))
+            fvgDnAll.get(i).set_border_color(color.new(color.black, 100))
+            liqDnBox.get(i).set_bgcolor(color.new(color.black, 100))
+            liqDnBox.get(i).set_border_color(color.new(color.black, 100))
+            liqDnLab.get(i).set_textcolor(color.new(color.white, 100))
+    if fvgUpAll.size() > 0
+        for i = 0 to fvgUpAll.size() - 1
+            fvgUpAll.get(i).set_bgcolor(color.new(color.black, 100))
+            fvgUpAll.get(i).set_border_color(color.new(color.black, 100))
+            liqUpBox.get(i).set_bgcolor(color.new(color.black, 100))
+            liqUpBox.get(i).set_border_color(color.new(color.black, 100))
+            liqUpLab.get(i).set_textcolor(color.new(color.white, 100))
+
+// ========== ORDER BLOCKS ==========
+var array<orderblock> bullishOrderblock = array.new<orderblock>()
+var array<orderblock> bearishOrderblock = array.new<orderblock>()
+var array<int>    highValIndex = array.new<int>()
+var array<int>    lowValIndex  = array.new<int>()
+var array<float> highVal      = array.new_float()
+var array<float> lowVal       = array.new_float()
+
+var bool   drawUp    = false
+var bool   drawDown  = false
+var string lastState = na
+var bool   to_up     = false
+var bool   to_down   = false
+var int    trend     = 1
+
+to_up   := high[zigzagLen] >= ta.highest(high, zigzagLen)
+to_down := low[zigzagLen]  <= ta.lowest(low,  zigzagLen)
+trend   := trend == 1 and to_down ? -1 : trend == -1 and to_up ? 1 : trend
+
+if ta.change(trend) != 0 and trend == 1
+    array.push(highValIndex, time[zigzagLen])
+    array.push(highVal, high[zigzagLen])
+    if array.size(lowVal) > 1
+        drawUp := false
+
+if ta.change(trend) != 0 and trend == -1
+    array.push(lowValIndex, time[zigzagLen])
+    array.push(lowVal, low[zigzagLen])
+    if array.size(highVal) > 1
+        drawDown := false
+
+if array.size(lowVal) > 1 and drawDown == false
+    if close < array.get(lowVal, array.size(lowVal) - 1)
+        drawDown  := true
+        lastState := 'down'
+        orderblock newOB = orderblock.new()
+        float max = 0
+        int bar   = na
+        for i = (time - array.get(lowValIndex, array.size(lowValIndex)-1) - (time-time[1])) / (time-time[1]) to 0 by 1
+            if high[i] > max
+                max := high[i]
+                bar := time[i]
+        newOB.barStart   := bar
+        newOB.barEnd     := time
+        newOB.broken     := false
+        newOB.value      := max
+        newOB.volumeData := VolumeData.new(volume)
+        newOB.block := box.new(
+             left         = newOB.barStart,
+             top          = newOB.value,
+             right        = newOB.barEnd,
+             bottom       = newOB.value - atr,
+             xloc         = xloc.bar_time,
+             bgcolor      = showOB ? bearishOrderblockColor : color.new(color.black, 100),
+             border_width = 2,
+             border_color = showOB ? color.new(#cd1212, 0) : color.new(color.black, 100))
+        newOB.lbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value - (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.red, 100),
+             size      = size.small)
+        newOB.signalLbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value - (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.red, 100),
+             size      = size.small)
+        array.push(bearishOrderblock, newOB)
+        if array.size(bearishOrderblock) > 20
+            oldOb = array.shift(bearishOrderblock)
+            box.delete(oldOb.block)
+            label.delete(oldOb.lbl)
+            label.delete(oldOb.signalLbl)
+
+if array.size(highVal) > 1 and drawUp == false
+    if close > array.get(highVal, array.size(highVal) - 1)
+        drawUp    := true
+        lastState := 'up'
+        orderblock newOB = orderblock.new()
+        float min = 999999999
+        int bar   = na
+        for i = (time - array.get(highValIndex, array.size(highValIndex)-1) - (time-time[1])) / (time-time[1]) to 0 by 1
+            if low[i] < min
+                min := low[i]
+                bar := time[i]
+        newOB.barStart   := bar
+        newOB.barEnd     := time
+        newOB.broken     := false
+        newOB.value      := min
+        newOB.volumeData := VolumeData.new(volume)
+        newOB.block := box.new(
+             left         = newOB.barStart,
+             top          = newOB.value + atr,
+             right        = newOB.barEnd,
+             bottom       = newOB.value,
+             xloc         = xloc.bar_time,
+             bgcolor      = showOB ? bullishOrderblockColor : color.new(color.black, 100),
+             border_width = 2,
+             border_color = showOB ? color.new(#52ae10, 0) : color.new(color.black, 100))
+        newOB.lbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value + (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.green, 100),
+             size      = size.small)
+        newOB.signalLbl := label.new(
+             x         = newOB.barEnd,
+             y         = newOB.value + (atr / 2),
+             text      = "",
+             xloc      = xloc.bar_time,
+             style     = label.style_label_right,
+             textcolor = color.white,
+             color     = color.new(color.green, 100),
+             size      = size.small)
+        array.push(bullishOrderblock, newOB)
+        if array.size(bullishOrderblock) > 20
+            oldOb = array.shift(bullishOrderblock)
+            box.delete(oldOb.block)
+            label.delete(oldOb.lbl)
+            label.delete(oldOb.signalLbl)
+
+var int activeBullishCount = 0
+var int activeBearishCount = 0
+
+if array.size(bullishOrderblock) > 0
+    orderblock testOB = na
+    int counter = 0
+    activeBullishCount := 0
+    for i = array.size(bullishOrderblock) - 1 to 0 by 1
+        testOB := array.get(bullishOrderblock, i)
+        if counter < numberObShow
+            testOB.block.set_right(time)
+            if close < testOB.value
+                box.delete(testOB.block)
+                label.delete(testOB.lbl)
+                label.delete(testOB.signalLbl)
+                array.remove(bullishOrderblock, i)
+            else
+                activeBullishCount += 1
+                bool nearBull = close <= testOB.value + atr and close >= testOB.value
+                if showOB
+                    testOB.block.set_bgcolor(bullishOrderblockColor)
+                    testOB.block.set_border_color(color.new(#52ae10, 0))
+                    testOB.lbl.set_text("Demand Zone")
+                    testOB.lbl.set_x(time)
+                    testOB.lbl.set_y(testOB.value + (atr / 2))
+                    testOB.lbl.set_style(label.style_label_right)
+                    testOB.lbl.set_textcolor(color.white)
+                    if nearBull
+                        testOB.signalLbl.set_text("▲")
+                        testOB.signalLbl.set_x(time)
+                        testOB.signalLbl.set_y(testOB.value - (atr * 1.5))
+                        testOB.signalLbl.set_style(label.style_label_up)
+                        testOB.signalLbl.set_color(color.new(color.green, 0))
+                        testOB.signalLbl.set_textcolor(color.white)
+                        testOB.signalLbl.set_size(size.normal)
+                    else
+                        testOB.signalLbl.set_text("")
+                else
+                    testOB.block.set_bgcolor(color.new(color.black, 100))
+                    testOB.block.set_border_color(color.new(color.black, 100))
+                    testOB.lbl.set_text("")
+                    testOB.signalLbl.set_text("")
+            counter += 1
+        else
+            testOB.block.set_right(testOB.barStart)
+            testOB.lbl.set_text("")
+            testOB.signalLbl.set_text("")
+
+if array.size(bearishOrderblock) > 0
+    orderblock testOB = na
+    int counter = 0
+    activeBearishCount := 0
+    for i = array.size(bearishOrderblock) - 1 to 0 by 1
+        testOB := array.get(bearishOrderblock, i)
+        if counter < numberObShow
+            testOB.block.set_right(time)
+            if close > testOB.value
+                box.delete(testOB.block)
+                label.delete(testOB.lbl)
+                label.delete(testOB.signalLbl)
+                array.remove(bearishOrderblock, i)
+            else
+                activeBearishCount += 1
+                bool nearBear = close >= testOB.value - atr and close <= testOB.value
+                if showOB
+                    testOB.block.set_bgcolor(bearishOrderblockColor)
+                    testOB.block.set_border_color(color.new(#cd1212, 0))
+                    testOB.lbl.set_text("Supply Zone")
+                    testOB.lbl.set_x(time)
+                    testOB.lbl.set_y(testOB.value - (atr / 2))
+                    testOB.lbl.set_style(label.style_label_right)
+                    testOB.lbl.set_textcolor(color.white)
+                    if nearBear
+                        testOB.signalLbl.set_text("▼")
+                        testOB.signalLbl.set_x(time)
+                        testOB.signalLbl.set_y(testOB.value + (atr * 1.5))
+                        testOB.signalLbl.set_style(label.style_label_down)
+                        testOB.signalLbl.set_color(color.new(color.red, 0))
+                        testOB.signalLbl.set_textcolor(color.white)
+                        testOB.signalLbl.set_size(size.normal)
+                    else
+                        testOB.signalLbl.set_text("")
+                else
+                    testOB.block.set_bgcolor(color.new(color.black, 100))
+                    testOB.block.set_border_color(color.new(color.black, 100))
+                    testOB.lbl.set_text("")
+                    testOB.signalLbl.set_text("")
+            counter += 1
+        else
+            testOB.block.set_right(testOB.barStart)
+            testOB.lbl.set_text("")
+            testOB.signalLbl.set_text("")
+
+
+// -------------//
+// ──────────────────────────────────────────────────────────────────────────────
+// Day-Open Anchored VWAP (resets at each trading day's open)
+// ──────────────────────────────────────────────────────────────────────────────
+group_dvwap = 'Day-Open Anchored VWAP'
+
+dvwap_show         = input.bool(true,               'Show Day-Open VWAP',         group = group_dvwap)
+dvwap_history_mode = input.string('Only Today',       'History Mode',               options = ['All Days', 'Only Today'], group = group_dvwap,
+                                  tooltip = 'All Days: plots VWAP for every trading day.\nOnly Today: draws VWAP only for the current session.')
+show_only_today    = dvwap_history_mode == 'Only Today'
+
+dvwap_src          = input.source(hlc3,             'Price (VWAP source)',        group = group_dvwap)
+dvwap_col_above    = input.color(color.new(color.teal,   0), 'Color when price ≥ VWAP', group = group_dvwap)
+dvwap_col_below    = input.color(color.new(color.purple, 0), 'Color when price < VWAP',  group = group_dvwap)
+dvwap_width        = input.int(2,                   'Line width',                 minval = 1, maxval = 5, group = group_dvwap)
+dvwap_show_label   = input.bool(false,               'Show VWAP Label',            group = group_dvwap)
+dvwap_mark_anchor  = input.bool(true,               'Mark Day Open (anchor)',     group = group_dvwap)
+
+is_intraday = timeframe.isintraday
+
+// Detect start of new trading day
+new_day = na(time_tradingday[1]) or (time_tradingday != time_tradingday[1])
+
+// Reset cumulative sums each new day
+var float _pv_sum = na
+var float _v_sum  = na
+if is_intraday
+    if new_day or na(_pv_sum) or na(_v_sum)
+        _pv_sum := dvwap_src * volume
+        _v_sum  := volume
+    else
+        _pv_sum += dvwap_src * volume
+        _v_sum  += volume
+
+day_open_vwap = is_intraday and _v_sum > 0 ? _pv_sum / _v_sum : na
+dv_col        = close >= day_open_vwap ? dvwap_col_above : dvwap_col_below
+
+// ── GLOBAL-SCOPE PLOTS ──
+plot(dvwap_show and is_intraday and not show_only_today ? day_open_vwap : na,
+     title = 'Day-Open VWAP (All Days)', color = dv_col, linewidth = dvwap_width, display=display.all-display.status_line)
+
+// Anchor marker for "All Days"
+plotshape(dvwap_mark_anchor and dvwap_show and is_intraday and new_day and not show_only_today,
+          title = 'Day-Open VWAP Anchor',
+          style = shape.triangleup, location = location.belowbar,
+          size = size.tiny, color = color.new(dv_col, 0), display=display.all-display.status_line)
+
+// ── ONLY-TODAY VWAP LINES ──
+var line[] dv_lines = array.new_line()
+if show_only_today and dvwap_show and is_intraday
+    if new_day and array.size(dv_lines) > 0
+        for i = 0 to array.size(dv_lines) - 1
+            line.delete(array.get(dv_lines, i))
+        array.clear(dv_lines)
+
+    is_same_session_as_prev = not new_day
+    if is_same_session_as_prev and not na(day_open_vwap) and not na(day_open_vwap[1])
+        l = line.new(x1 = time[1], y1 = day_open_vwap[1],
+                     x2 = time,   y2 = day_open_vwap,
+                     xloc = xloc.bar_time, extend = extend.none,
+                     color = dv_col, width = dvwap_width)
+        array.push(dv_lines, l)
+
+// ── LABELS ──
+var label dvwap_lbl = na
+if barstate.islast and dvwap_show and dvwap_show_label and is_intraday and not na(day_open_vwap)
+    label.delete(dvwap_lbl)
+    rounded_vwap = math.ceil(day_open_vwap / syminfo.mintick) * syminfo.mintick
+    dvwap_lbl := label.new(x = time, y = day_open_vwap, xloc = xloc.bar_time,
+                           text = str.format('                                VWAP AA - {0}', rounded_vwap),
+                           textcolor = dv_col, style = label.style_none, color = color.new(color.black, 100))
+
+// For "Only Today", mark today’s anchor with a small ▲ label
+var label dvwap_anchor_lbl = na
+if dvwap_mark_anchor and show_only_today and dvwap_show and is_intraday and new_day
+    label.delete(dvwap_anchor_lbl)
+    dvwap_anchor_lbl := label.new(x = time, y = low, xloc = xloc.bar_time,
+                                  text = '▲', textcolor = dv_col, style = label.style_label_up,
+                                  color = color.new(color.black, 100))
+
+
+
+//---
+
+//@version=5
+//indicator('Key Level RKY', shorttitle=' Key Level RKY', overlay=true, max_lines_count=100)
+
+// ---------------------------------------- Constant Functions --------------------------------------------------
+get_line_type(_style) =>
+    result = switch _style
+        'Solid'  => line.style_solid
+        'Dotted' => line.style_dotted
+        'Dashed' => line.style_dashed
+    result
+
+get_size(x) =>
+    result = switch x
+        'Auto'   => size.auto
+        'Tiny'   => size.tiny
+        'Small'  => size.small
+        'Normal' => size.normal
+        'Large'  => size.large
+        'Huge'   => size.huge
+
+// ---------------------------------------- Inputs --------------------------------------------------
+var g_SETTINGS = "Settings"
+
+max_days = input.int(1, "Drawing Limit (Days)", 1,
+ tooltip = "Only the most recent drawing will be kept on the chart for each type.",
+ group = g_SETTINGS)
+
+lbl_size = get_size(input.string('Normal', "Label Size",
+ options = ['Auto', 'Tiny', 'Small', 'Normal', 'Large', 'Huge'],
+ tooltip = "The size of all labels",
+ group = g_SETTINGS))
+
+txt_color = input.color(color.white, "Text Color",
+ tooltip = "The color of all label and text",
+ group = g_SETTINGS)
+
+label_offset = input.int(5, "Label Offset (Bars)", minval = 1, group = g_SETTINGS)
+
+var g_OPEN = "Opening Prices (Hourly)"
+
+// NY Pre Open
+use_h1   = input.bool(false, "", inline = "H1", group = g_OPEN)
+h1_text  = input.string("NYP(08:30)", "", inline = "H1", group = g_OPEN)
+h1       = input.session("0830-0831", "", inline = "H1", group = g_OPEN)
+h1_color = input.color(color.green, "", inline = "H1", group = g_OPEN)
+
+// True Day Open
+use_h2   = input.bool(true, "", inline = "H2", group = g_OPEN)
+h2_text  = input.string("TDO(00:00)", "", inline = "H2", group = g_OPEN)
+h2       = input.session("0000-0001", "", inline = "H2", group = g_OPEN)
+h2_color = input.color(color.yellow, "", inline = "H2", group = g_OPEN)
+
+// NY Open
+use_h3   = input.bool(true, "", inline = "H3", group = g_OPEN)
+h3_text  = input.string("NYO(09:30)", "", inline = "H3", group = g_OPEN)
+h3       = input.session("0930-0931", "", inline = "H3", group = g_OPEN)
+h3_color = input.color(color.red, "", inline = "H3", group = g_OPEN)
+
+hz_style = get_line_type(input.string(defval = 'Dotted',
+ title = "Style",
+ options = ['Solid', 'Dotted', 'Dashed'],
+ inline = "H0",
+ group = g_OPEN))
+
+hz_width = input.int(2, "", inline = "H0", group = g_OPEN)
+
+// ---------------------------------------- Types --------------------------------------------------
+type hz
+    line[] LN
+    label[] LB
+    bool[] CO
+
+// ---------------------------------------- Variables --------------------------------------------------
+var hz_1 = hz.new(array.new_line(), array.new_label(), array.new_bool())
+var hz_2 = hz.new(array.new_line(), array.new_label(), array.new_bool())
+var hz_3 = hz.new(array.new_line(), array.new_label(), array.new_bool())
+
+t_h1 = not na(time("", h1, "America/New_York"))
+t_h2 = not na(time("", h2, "America/New_York"))
+t_h3 = not na(time("", h3, "America/New_York"))
+
+var transparent = #ffffff00
+
+// ---------------------------------------- Session Open Lines --------------------------------------------------
+hz_line(bool use, bool t, hz hz_obj, string txt, color col) =>
+    if use
+        if t and not t[1]
+            hz_obj.LN.unshift(
+             line.new(
+             bar_index,
+             open,
+             bar_index,
+             open,
+             style = hz_style,
+             width = hz_width,
+             color = col))
+
+            hz_obj.LB.unshift(
+             label.new(
+             bar_index + label_offset,
+             open,
+             txt,
+             style = label.style_label_left,
+             color = transparent,
+             textcolor = txt_color,
+             size = lbl_size))
+
+            array.unshift(hz_obj.CO, false)
+
+            if hz_obj.LN.size() > max_days
+                line.delete(hz_obj.LN.pop())
+                label.delete(hz_obj.LB.pop())
+                hz_obj.CO.pop()
+
+        // Nested ifs: the browser engine evaluates every operand of `and`.
+        if not t and hz_obj.LN.size() > 0 and hz_obj.LB.size() > 0
+            hzLn = hz_obj.LN.get(0)
+            hzLb = hz_obj.LB.get(0)
+            if not na(hzLn)
+                hzLn.set_x2(bar_index)
+            if not na(hzLb)
+                hzLb.set_x(bar_index + label_offset)
+
+// ---------------------------------------- HZ Lines --------------------------------------------------
+hz_lines() =>
+    hz_line(use_h1, t_h1, hz_1, h1_text, h1_color)
+    hz_line(use_h2, t_h2, hz_2, h2_text, h2_color)
+    hz_line(use_h3, t_h3, hz_3, h3_text, h3_color)
+
+// ---------------------------------------- Execute --------------------------------------------------
+hz_lines()
+
+//35 works
+displayStyle = input.string(defval='Standard', title='Display Style', options=['Standard', 'Right Anchored'], inline='Display')
+mergebool = input.bool(defval=true, title='Merge Levels?', inline='Display')
+distanceright = input.int(defval=30, title='Distance', minval=5, maxval=500, inline='Dist')
+radistance = input.int(defval=250, title='Anchor Distance', minval=5, maxval=500, inline='Dist')
+labelsize = input.string(defval='Medium', title='Text Size', options=['Small', 'Medium', 'Large'])
+linesize = input.string(defval='Small', title='Line Width', options=['Small', 'Medium', 'Large'], inline='Line')
+linestyle = input.string(defval='Solid', title='Line Style', options=['Solid', 'Dashed', 'Dotted'], inline='Line')
+
+
+
+GlobalTextType = input.bool(defval=true, title='Global Text ShortHand', tooltip='Enable for shorthand text on all text')
+var globalcoloring = input.bool(defval=false, title='Global Coloring', tooltip='Enable for all color controls via one color', inline='GC')
+GlobalColor = input.color(title='', defval=color.white, inline='GC')
+//var show_tails = input(defval = false, title = "Always Show", type = input.bool)
+
+
+[daily_time, daily_open] = request.security(syminfo.tickerid, 'D', [time, open], lookahead=barmerge.lookahead_on)
+[dailyh_time, dailyh_open] = request.security(syminfo.tickerid, 'D', [time[1], high[1]], lookahead=barmerge.lookahead_on)
+[dailyl_time, dailyl_open] = request.security(syminfo.tickerid, 'D', [time[1], low[1]], lookahead=barmerge.lookahead_on)
+
+cdailyh_open = request.security(syminfo.tickerid, 'D', high, lookahead=barmerge.lookahead_on)
+cdailyl_open = request.security(syminfo.tickerid, 'D', low, lookahead=barmerge.lookahead_on)
+var monday_time = time
+var monday_high = high
+var monday_low = low
+
+[weekly_time, weekly_open] = request.security(syminfo.tickerid, 'W', [time, open], lookahead=barmerge.lookahead_on)
+[weeklyh_time, weeklyh_open] = request.security(syminfo.tickerid, 'W', [time[1], high[1]], lookahead=barmerge.lookahead_on)
+[weeklyl_time, weeklyl_open] = request.security(syminfo.tickerid, 'W', [time[1], low[1]], lookahead=barmerge.lookahead_on)
+
+
+[monthly_time, monthly_open] = request.security(syminfo.tickerid, 'M', [time, open], lookahead=barmerge.lookahead_on)
+[monthlyh_time, monthlyh_open] = request.security(syminfo.tickerid, 'M', [time[1], high[1]], lookahead=barmerge.lookahead_on)
+[monthlyl_time, monthlyl_open] = request.security(syminfo.tickerid, 'M', [time[1], low[1]], lookahead=barmerge.lookahead_on)
+
+
+[intra_time, intra_open] = request.security(syminfo.tickerid, '240', [time, open], lookahead=barmerge.lookahead_on)
+[intrah_time, intrah_open] = request.security(syminfo.tickerid, '240', [time[1], high[1]], lookahead=barmerge.lookahead_on)
+[intral_time, intral_open] = request.security(syminfo.tickerid, '240', [time[1], low[1]], lookahead=barmerge.lookahead_on)
+
+//------------------------------ Inputs -------------------------------
+
+
+
+var is_intra_enabled = input.bool(defval=false, title='Open', group='4H', inline='4H')
+var is_intrarange_enabled = input.bool(defval=false, title='Prev H/L', group='4H', inline='4H')
+var is_intram_enabled = input.bool(defval=false, title='Prev Mid', group='4H', inline='4H')
+IntraTextType = input.bool(defval=false, title='ShortHand', group='4H', inline='4Hsh')
+
+var is_daily_enabled = input.bool(defval=false, title='Open', group='Daily', inline='Daily')
+var is_dailyrange_enabled = input.bool(defval=true, title='Prev H/L', group='Daily', inline='Daily')
+var is_dailym_enabled = input.bool(defval=false, title='Prev Mid', group='Daily', inline='Daily')
+DailyTextType = input.bool(defval=false, title='ShortHand', group='Daily', inline='Dailysh')
+
+var is_monday_enabled = input.bool(defval=false, title='Range', group='Monday Range', inline='Monday')
+var is_monday_mid = input.bool(defval=false, title='Mid', group='Monday Range', inline='Monday')
+var untested_monday = false
+MondayTextType = input.bool(defval=false, title='ShortHand', group='Monday Range', inline='Mondaysh')
+
+var is_weekly_enabled = input.bool(defval=false, title='Open', group='Weekly', inline='Weekly')
+var is_weeklyrange_enabled = input.bool(defval=true, title='Prev H/L', group='Weekly', inline='Weekly')
+var is_weekly_mid = input.bool(defval=true, title='Prev Mid', group='Weekly', inline='Weekly')
+WeeklyTextType = input.bool(defval=false, title='ShortHand', group='Weekly', inline='Weeklysh')
+
+var is_monthly_enabled = input.bool(defval=false, title='Open', group='Monthly', inline='Monthly')
+var is_monthlyrange_enabled = input.bool(defval=true, title='Prev H/L', group='Monthly', inline='Monthly')
+var is_monthly_mid = input.bool(defval=true, title='Prev Mid', group='Monthly', inline='Monthly')
+MonthlyTextType = input.bool(defval=false, title='ShortHand', group='Monthly', inline='Monthlysh')
+
+DailyColor = input.color(title='', defval=#08bcd4, group='Daily', inline='Dailysh')
+MondayColor = input.color(title='', defval=color.white, group='Monday Range', inline='Mondaysh')
+WeeklyColor = input.color(title='', defval=#fffcbc, group='Weekly', inline='Weeklysh')
+MonthlyColor = input.color(title='', defval=#08d48c, group='Monthly', inline='Monthlysh')
+IntraColor = input.color(title='', defval=color.orange, group='4H', inline='4Hsh')
+
+var pdhtext = GlobalTextType or DailyTextType ? 'PDH' : 'Prev Day High'
+var pdltext = GlobalTextType or DailyTextType ? 'PDL' : 'Prev Day Low'
+var dotext = GlobalTextType or DailyTextType ? 'DO' : 'Daily Open'
+var pdmtext = GlobalTextType or DailyTextType ? 'PDM' : 'Prev Day Mid'
+
+var pwhtext = GlobalTextType or WeeklyTextType ? 'PWH' : 'Prev Week High'
+var pwltext = GlobalTextType or WeeklyTextType ? 'PWL' : 'Prev Week Low'
+var wotext = GlobalTextType or WeeklyTextType ? 'WO' : 'Weekly Open'
+var pwmtext = GlobalTextType or WeeklyTextType ? 'PWM' : 'Prev Week Mid'
+
+var pmhtext = GlobalTextType or MonthlyTextType ? 'PMH' : 'Prev Month High'
+var pmltext = GlobalTextType or MonthlyTextType ? 'PML' : 'Prev Month Low'
+var motext = GlobalTextType or MonthlyTextType ? 'MO' : 'Monthly Open'
+var pmmtext = GlobalTextType or MonthlyTextType ? 'PMM' : 'Prev Month Mid'
+
+var pihtext = GlobalTextType or IntraTextType ? 'P-4H-H' : 'Prev 4H High'
+var piltext = GlobalTextType or IntraTextType ? 'P-4H-L' : 'Prev 4H Low'
+var iotext = GlobalTextType or IntraTextType ? '4H-O' : '4H Open'
+var pimtext = GlobalTextType or IntraTextType ? 'P-4H-M' : 'Prev 4H Mid'
+
+var pmonhtext = GlobalTextType or MondayTextType ? 'MDAY-H' : 'Monday High'
+var pmonltext = GlobalTextType or MondayTextType ? 'MDAY-L' : 'Monday Low'
+var pmonmtext = GlobalTextType or MondayTextType ? 'MDAY-M' : 'Monday Mid'
+
+
+if globalcoloring == true
+    DailyColor := GlobalColor
+    MondayColor := GlobalColor
+    WeeklyColor := GlobalColor
+    MonthlyColor := GlobalColor
+    IntraColor := GlobalColor
+    IntraColor
+
+
+if weekly_time != weekly_time[1]
+    untested_monday := false
+    untested_monday
+
+if is_monday_enabled == true and untested_monday == false
+    untested_monday := true
+    monday_time := daily_time
+    monday_high := cdailyh_open
+    monday_low := cdailyl_open
+    monday_low
+
+
+linewidthint = 1
+if linesize == 'Small'
+    linewidthint := 1
+    linewidthint
+if linesize == 'Medium'
+    linewidthint := 2
+    linewidthint
+if linesize == 'Large'
+    linewidthint := 3
+    linewidthint
+
+var DEFAULT_LINE_WIDTH = linewidthint
+var DEFAULT_TAIL_WIDTH = linewidthint
+
+fontsize = size.small
+
+if labelsize == 'Small'
+    fontsize := size.small
+    fontsize
+
+if labelsize == 'Medium'
+    fontsize := size.normal
+    fontsize
+
+if labelsize == 'Large'
+    fontsize := size.large
+    fontsize
+
+linestyles = line.style_solid
+if linestyle == 'Dashed'
+    linestyles := line.style_dashed
+    linestyles
+
+if linestyle == 'Dotted'
+    linestyles := line.style_dotted
+    linestyles
+
+
+
+var DEFAULT_LABEL_SIZE = fontsize
+var DEFAULT_LABEL_STYLE = label.style_none
+var DEFAULT_EXTEND_RIGHT = distanceright
+
+
+
+
+//------------------------------ Plotting ------------------------------
+var pricearray = array.new_float(0)
+var labelarray = array.new_label(0)
+f_LevelMerge(pricearray, labelarray, currentprice, currentlabel, currentcolor) =>
+    if array.includes(pricearray, currentprice)
+        whichindex = array.indexof(pricearray, currentprice)
+        labelhold = array.get(labelarray, whichindex)
+        whichtext = label.get_text(labelhold)
+
+        label.set_text(labelhold, label.get_text(currentlabel) + ' / ' + whichtext)
+        label.set_text(currentlabel, '')
+        label.set_textcolor(labelhold, currentcolor)
+    else
+        array.push(pricearray, currentprice)
+        array.push(labelarray, currentlabel)
+
+
+var can_show_daily = is_daily_enabled and timeframe.isintraday
+var can_show_weekly = is_weekly_enabled and not timeframe.isweekly and not timeframe.ismonthly
+var can_show_monthly = is_monthly_enabled and not timeframe.ismonthly
+
+get_limit_right(bars) =>
+    timenow + (time - time[1]) * bars
+
+// the following code doesn't need to be processed on every candle
+if barstate.islast
+    is_weekly_open = dayofweek == dayofweek.monday
+    is_monthly_open = dayofmonth == 1
+    can_draw_daily = (is_weekly_enabled ? not is_weekly_open : true) and (is_monthly_enabled ? not is_monthly_open : true)
+    can_draw_weekly = is_monthly_enabled ? not(is_monthly_open and is_weekly_open) : true
+    can_draw_intra = is_intra_enabled
+    can_draw_intrah = is_intrarange_enabled
+    can_draw_intral = is_intrarange_enabled
+    can_draw_intram = is_intram_enabled
+    pricearray := array.new_float(0)
+    labelarray := array.new_label(0)
+
+
+//////////////////////////////////////////////////////////////////////////////////
+    if can_draw_intra
+        intra_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            intra_time := get_limit_right(radistance)
+            intra_time
+
+
+        var intra_line = line.new(x1=intra_time, x2=intra_limit_right, y1=intra_open, y2=intra_open, color=IntraColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var intra_label = label.new(x=intra_limit_right, y=intra_open, text=iotext, style=DEFAULT_LABEL_STYLE, textcolor=IntraColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(intra_line, intra_time)
+        line.set_x2(intra_line, intra_limit_right)
+        line.set_y1(intra_line, intra_open)
+        line.set_y2(intra_line, intra_open)
+        label.set_x(intra_label, intra_limit_right)
+        label.set_y(intra_label, intra_open)
+        label.set_text(intra_label, iotext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, intra_open, intra_label, IntraColor)
+
+
+//////////////////////////////////////////////////////////////////////////////////
+//HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH HIGH
+    if can_draw_intrah
+        intrah_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            intrah_time := get_limit_right(radistance)
+            intrah_time
+
+
+
+        var intrah_line = line.new(x1=intrah_time, x2=intrah_limit_right, y1=intrah_open, y2=intrah_open, color=IntraColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var intrah_label = label.new(x=intrah_limit_right, y=intrah_open, text=pihtext, style=DEFAULT_LABEL_STYLE, textcolor=IntraColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(intrah_line, intrah_time)
+        line.set_x2(intrah_line, intrah_limit_right)
+        line.set_y1(intrah_line, intrah_open)
+        line.set_y2(intrah_line, intrah_open)
+        label.set_x(intrah_label, intrah_limit_right)
+        label.set_y(intrah_label, intrah_open)
+        label.set_text(intrah_label, pihtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, intrah_open, intrah_label, IntraColor)
+
+//////////////////////////////////////////////////////////////////////////////////
+//LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW LOW
+    if can_draw_intral
+        intral_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            intral_time := get_limit_right(radistance)
+            intral_time
+
+
+
+        var intral_line = line.new(x1=intral_time, x2=intral_limit_right, y1=intral_open, y2=intral_open, color=IntraColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var intral_label = label.new(x=intral_limit_right, y=intral_open, text=piltext, style=DEFAULT_LABEL_STYLE, textcolor=IntraColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(intral_line, intral_time)
+        line.set_x2(intral_line, intral_limit_right)
+        line.set_y1(intral_line, intral_open)
+        line.set_y2(intral_line, intral_open)
+        label.set_x(intral_label, intral_limit_right)
+        label.set_y(intral_label, intral_open)
+        label.set_text(intral_label, piltext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, intral_open, intral_label, IntraColor)
+
+///////////////////////////////////////////////////////////////////////////////   
+
+    if can_draw_intram
+        intram_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        intram_time = intrah_time
+        intram_open = (intral_open + intrah_open) / 2
+        if displayStyle == 'Right Anchored'
+            intram_time := get_limit_right(radistance)
+            intram_time
+
+        var intram_line = line.new(x1=intram_time, x2=intram_limit_right, y1=intram_open, y2=intram_open, color=IntraColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var intram_label = label.new(x=intram_limit_right, y=intram_open, text=pimtext, style=DEFAULT_LABEL_STYLE, textcolor=IntraColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+        line.set_x1(intram_line, intram_time)
+        line.set_x2(intram_line, intram_limit_right)
+        line.set_y1(intram_line, intram_open)
+        line.set_y2(intram_line, intram_open)
+        label.set_x(intram_label, intram_limit_right)
+        label.set_y(intram_label, intram_open)
+        label.set_text(intram_label, pimtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, intram_open, intram_label, IntraColor)
+
+////////////////////////////////////////// MONDAY
+
+    if is_monday_enabled
+        monday_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            monday_time := get_limit_right(radistance)
+            monday_time
+
+        var monday_line = line.new(x1=monday_time, x2=monday_limit_right, y1=monday_high, y2=monday_high, color=MondayColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monday_label = label.new(x=monday_limit_right, y=monday_high, text=pmonhtext, style=DEFAULT_LABEL_STYLE, textcolor=MondayColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(monday_line, monday_time)
+        line.set_x2(monday_line, monday_limit_right)
+        line.set_y1(monday_line, monday_high)
+        line.set_y2(monday_line, monday_high)
+        label.set_x(monday_label, monday_limit_right)
+        label.set_y(monday_label, monday_high)
+        label.set_text(monday_label, pmonhtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monday_high, monday_label, MondayColor)
+
+
+    if is_monday_enabled
+        monday_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            monday_time := get_limit_right(radistance)
+            monday_time
+
+
+
+        var monday_low_line = line.new(x1=monday_time, x2=monday_limit_right, y1=monday_low, y2=monday_low, color=MondayColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monday_low_label = label.new(x=monday_limit_right, y=monday_low, text=pmonltext, style=DEFAULT_LABEL_STYLE, textcolor=MondayColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(monday_low_line, monday_time)
+        line.set_x2(monday_low_line, monday_limit_right)
+        line.set_y1(monday_low_line, monday_low)
+        line.set_y2(monday_low_line, monday_low)
+        label.set_x(monday_low_label, monday_limit_right)
+        label.set_y(monday_low_label, monday_low)
+        label.set_text(monday_low_label, pmonltext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monday_low, monday_low_label, MondayColor)
+
+
+
+    if is_monday_mid
+        mondaym_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+
+        mondaym_open = (monday_high + monday_low) / 2
+        if displayStyle == 'Right Anchored'
+            monday_time := get_limit_right(radistance)
+            monday_time
+
+        var mondaym_line = line.new(x1=monday_time, x2=mondaym_limit_right, y1=mondaym_open, y2=mondaym_open, color=MondayColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var mondaym_label = label.new(x=mondaym_limit_right, y=mondaym_open, text=pmonmtext, style=DEFAULT_LABEL_STYLE, textcolor=MondayColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+        line.set_x1(mondaym_line, monday_time)
+        line.set_x2(mondaym_line, mondaym_limit_right)
+        line.set_y1(mondaym_line, mondaym_open)
+        line.set_y2(mondaym_line, mondaym_open)
+        label.set_x(mondaym_label, mondaym_limit_right)
+        label.set_y(mondaym_label, mondaym_open)
+        label.set_text(mondaym_label, pmonmtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, mondaym_open, mondaym_label, MondayColor)
+
+
+//////////////////////////////////////////////////////////////////////////////////
+////////////////////////DAILY OPEN DAILY OPEN DAILY OPEN DAILY OPEN DAILY OPEN DAILY OPEN DAILY OPEN
+
+    if is_daily_enabled
+        daily_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            daily_time := get_limit_right(radistance)
+            daily_time
+
+        var daily_line = line.new(x1=daily_time, x2=daily_limit_right, y1=daily_open, y2=daily_open, color=DailyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var daily_label = label.new(x=daily_limit_right, y=daily_open, text=dotext, style=DEFAULT_LABEL_STYLE, textcolor=DailyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(daily_line, daily_time)
+        line.set_x2(daily_line, daily_limit_right)
+        line.set_y1(daily_line, daily_open)
+        line.set_y2(daily_line, daily_open)
+        label.set_x(daily_label, daily_limit_right)
+        label.set_y(daily_label, daily_open)
+        label.set_text(daily_label, dotext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, daily_open, daily_label, DailyColor)
+
+//////////////////////////////////////////////////////////////////////////////////
+//////////////////DAILY HIGH DAILY HIGH DAILY HIGH DAILY HIGH DAILY HIGH DAILY HIGH DAILY HIGH 
+
+    if is_dailyrange_enabled
+        dailyh_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            dailyh_time := get_limit_right(radistance)
+            dailyh_time
+        // draw tails before lines for better visual
+
+
+        var dailyh_line = line.new(x1=dailyh_time, x2=dailyh_limit_right, y1=dailyh_open, y2=dailyh_open, color=DailyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var dailyh_label = label.new(x=dailyh_limit_right, y=dailyh_open, text=pdhtext, style=DEFAULT_LABEL_STYLE, textcolor=DailyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(dailyh_line, dailyh_time)
+        line.set_x2(dailyh_line, dailyh_limit_right)
+        line.set_y1(dailyh_line, dailyh_open)
+        line.set_y2(dailyh_line, dailyh_open)
+        label.set_x(dailyh_label, dailyh_limit_right)
+        label.set_y(dailyh_label, dailyh_open)
+        label.set_text(dailyh_label, pdhtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, dailyh_open, dailyh_label, DailyColor)
+
+
+//////////////////////////////////////////////////////////////////////////////////
+//////////////////DAILY LOW DAILY LOW DAILY LOW DAILY LOW DAILY LOW DAILY LOW DAILY LOW DAILY LOW 
+
+    if is_dailyrange_enabled
+        dailyl_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            dailyl_time := get_limit_right(radistance)
+            dailyl_time
+
+
+        var dailyl_line = line.new(x1=dailyl_time, x2=dailyl_limit_right, y1=dailyl_open, y2=dailyl_open, color=DailyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var dailyl_label = label.new(x=dailyl_limit_right, y=dailyl_open, text=pdltext, style=DEFAULT_LABEL_STYLE, textcolor=DailyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(dailyl_line, dailyl_time)
+        line.set_x2(dailyl_line, dailyl_limit_right)
+        line.set_y1(dailyl_line, dailyl_open)
+        line.set_y2(dailyl_line, dailyl_open)
+        label.set_x(dailyl_label, dailyl_limit_right)
+        label.set_y(dailyl_label, dailyl_open)
+        label.set_text(dailyl_label, pdltext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, dailyl_open, dailyl_label, DailyColor)
+
+
+
+//////////////////////////////////////////////////////////////////////////////// Daily MID
+
+    if is_dailym_enabled
+        dailym_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        dailym_time = dailyh_time
+        dailym_open = (dailyl_open + dailyh_open) / 2
+        if displayStyle == 'Right Anchored'
+            dailym_time := get_limit_right(radistance)
+            dailym_time
+        var dailym_line = line.new(x1=dailym_time, x2=dailym_limit_right, y1=dailym_open, y2=dailym_open, color=DailyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var dailym_label = label.new(x=dailym_limit_right, y=dailym_open, text=pdmtext, style=DEFAULT_LABEL_STYLE, textcolor=DailyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+        line.set_x1(dailym_line, dailym_time)
+        line.set_x2(dailym_line, dailym_limit_right)
+        line.set_y1(dailym_line, dailym_open)
+        line.set_y2(dailym_line, dailym_open)
+        label.set_x(dailym_label, dailym_limit_right)
+        label.set_y(dailym_label, dailym_open)
+        label.set_text(dailym_label, pdmtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, dailym_open, dailym_label, DailyColor)
+
+
+//////////////////////////////////////////////////////////////////////////////////
+
+
+    if is_weekly_enabled
+        weekly_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        cweekly_time = weekly_time
+        if displayStyle == 'Right Anchored'
+            cweekly_time := get_limit_right(radistance)
+            cweekly_time
+
+
+        var weekly_line = line.new(x1=cweekly_time, x2=weekly_limit_right, y1=weekly_open, y2=weekly_open, color=WeeklyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var weekly_label = label.new(x=weekly_limit_right, y=weekly_open, text=wotext, style=DEFAULT_LABEL_STYLE, textcolor=WeeklyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(weekly_line, cweekly_time)
+        line.set_x2(weekly_line, weekly_limit_right)
+        line.set_y1(weekly_line, weekly_open)
+        line.set_y2(weekly_line, weekly_open)
+        label.set_x(weekly_label, weekly_limit_right)
+        label.set_y(weekly_label, weekly_open)
+        label.set_text(weekly_label, wotext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, weekly_open, weekly_label, WeeklyColor)
+        // the weekly open can be the daily open too (monday)
+        // only the weekly will be draw, in these case we update its label
+    // if is_weekly_open and can_show_daily
+            // label.set_text(weekly_label, "DO / WO            ")
+
+//////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////// WEEKLY HIGH WEEKLY HIGH WEEKLY HIGH
+
+
+    if is_weeklyrange_enabled
+        weeklyh_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            weeklyh_time := get_limit_right(radistance)
+            weeklyh_time
+
+
+        var weeklyh_line = line.new(x1=weeklyh_time, x2=weeklyh_limit_right, y1=weeklyh_open, y2=weeklyh_open, color=WeeklyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var weeklyh_label = label.new(x=weeklyh_limit_right, y=weeklyh_open, text=pwhtext, style=DEFAULT_LABEL_STYLE, textcolor=WeeklyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(weeklyh_line, weeklyh_time)
+        line.set_x2(weeklyh_line, weeklyh_limit_right)
+        line.set_y1(weeklyh_line, weeklyh_open)
+        line.set_y2(weeklyh_line, weeklyh_open)
+        label.set_x(weeklyh_label, weeklyh_limit_right)
+        label.set_y(weeklyh_label, weeklyh_open)
+        label.set_text(weeklyh_label, pwhtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, weeklyh_open, weeklyh_label, WeeklyColor)
+
+//////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////// WEEKLY LOW WEEKLY LOW WEEKLY LOW
+
+
+    if is_weeklyrange_enabled
+        weeklyl_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            weeklyl_time := get_limit_right(radistance)
+            weeklyl_time
+
+
+        var weeklyl_line = line.new(x1=weeklyl_time, x2=weeklyl_limit_right, y1=weekly_open, y2=weekly_open, color=WeeklyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var weeklyl_label = label.new(x=weeklyl_limit_right, y=weeklyl_open, text=pwltext, style=DEFAULT_LABEL_STYLE, textcolor=WeeklyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(weeklyl_line, weeklyl_time)
+        line.set_x2(weeklyl_line, weeklyl_limit_right)
+        line.set_y1(weeklyl_line, weeklyl_open)
+        line.set_y2(weeklyl_line, weeklyl_open)
+        label.set_x(weeklyl_label, weeklyl_limit_right)
+        label.set_y(weeklyl_label, weeklyl_open)
+        label.set_text(weeklyl_label, pwltext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, weeklyl_open, weeklyl_label, WeeklyColor)
+
+
+
+//////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////// Weekly MID
+
+    if is_weekly_mid
+        weeklym_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        weeklym_time = weeklyh_time
+        weeklym_open = (weeklyl_open + weeklyh_open) / 2
+        if displayStyle == 'Right Anchored'
+            weeklym_time := get_limit_right(radistance)
+            weeklym_time
+
+        var weeklym_line = line.new(x1=weeklym_time, x2=weeklym_limit_right, y1=weeklym_open, y2=weeklym_open, color=WeeklyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var weeklym_label = label.new(x=weeklym_limit_right, y=weeklym_open, text=pwmtext, style=DEFAULT_LABEL_STYLE, textcolor=WeeklyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+        line.set_x1(weeklym_line, weeklym_time)
+        line.set_x2(weeklym_line, weeklym_limit_right)
+        line.set_y1(weeklym_line, weeklym_open)
+        line.set_y2(weeklym_line, weeklym_open)
+        label.set_x(weeklym_label, weeklym_limit_right)
+        label.set_y(weeklym_label, weeklym_open)
+        label.set_text(weeklym_label, pwmtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, weeklym_open, weeklym_label, WeeklyColor)
+
+
+////////////////////////////////////////////////////////////////////////////////// Monthly LOW LOW LOW
+
+
+    if is_monthlyrange_enabled
+        monthlyl_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            monthlyl_time := get_limit_right(radistance)
+            monthlyl_time
+
+
+        var monthlyl_line = line.new(x1=monthlyl_time, x2=monthlyl_limit_right, y1=monthlyl_open, y2=monthlyl_open, color=MonthlyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monthlyl_label = label.new(x=monthlyl_limit_right, y=monthlyl_open, text=pmltext, style=DEFAULT_LABEL_STYLE, textcolor=MonthlyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(monthlyl_line, monthlyl_time)
+        line.set_x2(monthlyl_line, monthlyl_limit_right)
+        line.set_y1(monthlyl_line, monthlyl_open)
+        line.set_y2(monthlyl_line, monthlyl_open)
+        label.set_x(monthlyl_label, monthlyl_limit_right)
+        label.set_y(monthlyl_label, monthlyl_open)
+        label.set_text(monthlyl_label, pmltext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monthlyl_open, monthlyl_label, MonthlyColor)
+        // the weekly open can be the daily open too (monday)
+        // only the weekly will be draw, in these case we update its label
+
+
+//////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////// MONTHLY HIGH HIGH HIGH
+
+
+
+    if is_monthlyrange_enabled
+        monthlyh_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            monthlyh_time := get_limit_right(radistance)
+            monthlyh_time
+
+
+        var monthlyh_line = line.new(x1=monthlyh_time, x2=monthlyh_limit_right, y1=monthlyh_open, y2=monthlyh_open, color=MonthlyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monthlyh_label = label.new(x=monthlyh_limit_right, y=monthlyh_open, text=pmhtext, style=DEFAULT_LABEL_STYLE, textcolor=MonthlyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(monthlyh_line, monthlyl_time)
+        line.set_x2(monthlyh_line, monthlyh_limit_right)
+        line.set_y1(monthlyh_line, monthlyh_open)
+        line.set_y2(monthlyh_line, monthlyh_open)
+        label.set_x(monthlyh_label, monthlyh_limit_right)
+        label.set_y(monthlyh_label, monthlyh_open)
+        label.set_text(monthlyh_label, pmhtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monthlyh_open, monthlyh_label, MonthlyColor)
+        // the weekly open can be the daily open too (monday)
+        // only the weekly will be draw, in these case we update its label
+
+//////////////////////////////////////////////////////////////////////////////// MONTHLY MID
+
+    if is_monthly_mid
+        monthlym_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        monthlym_time = monthlyh_time
+        monthlym_open = (monthlyl_open + monthlyh_open) / 2
+        if displayStyle == 'Right Anchored'
+            monthlym_time := get_limit_right(radistance)
+            monthlym_time
+        var monthlym_line = line.new(x1=monthlym_time, x2=monthlym_limit_right, y1=monthlym_open, y2=monthlym_open, color=MonthlyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monthlym_label = label.new(x=monthlym_limit_right, y=monthlym_open, text=pmmtext, style=DEFAULT_LABEL_STYLE, textcolor=MonthlyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+        line.set_x1(monthlym_line, monthlym_time)
+        line.set_x2(monthlym_line, monthlym_limit_right)
+        line.set_y1(monthlym_line, monthlym_open)
+        line.set_y2(monthlym_line, monthlym_open)
+        label.set_x(monthlym_label, monthlym_limit_right)
+        label.set_y(monthlym_label, monthlym_open)
+        label.set_text(monthlym_label, pmmtext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monthlym_open, monthlym_label, MonthlyColor)
+//////////////////////////////////////////////////////////////////////////////////
+
+
+
+    if is_monthly_enabled
+        monthly_limit_right = get_limit_right(DEFAULT_EXTEND_RIGHT)
+        if displayStyle == 'Right Anchored'
+            monthly_time := get_limit_right(radistance)
+            monthly_time
+
+        var monthlyLine = line.new(x1=monthly_time, x2=monthly_limit_right, y1=monthly_open, y2=monthly_open, color=MonthlyColor, width=DEFAULT_LINE_WIDTH, xloc=xloc.bar_time, style=linestyles)
+        var monthlyLabel = label.new(x=monthly_limit_right, y=monthly_open, text=motext, style=DEFAULT_LABEL_STYLE, textcolor=MonthlyColor, size=DEFAULT_LABEL_SIZE, xloc=xloc.bar_time)
+
+        line.set_x1(monthlyLine, monthly_time)
+        line.set_x2(monthlyLine, monthly_limit_right)
+        line.set_y1(monthlyLine, monthly_open)
+        line.set_y2(monthlyLine, monthly_open)
+        label.set_x(monthlyLabel, monthly_limit_right)
+        label.set_y(monthlyLabel, monthly_open)
+        label.set_text(monthlyLabel, motext)
+        if mergebool
+            f_LevelMerge(pricearray, labelarray, monthly_open, monthlyLabel, MonthlyColor)
+
+
+/////////////////////////////////////////////////////////////////////////////
+
+        // the monthly open can be the weekly open (monday 1st) and/or daily open too
+        // only the monthly will be draw, in these case we update its label
+        // if is_monthly_open
+        //     if can_show_daily
+        //         label.set_text(monthlyLabel, "DO / MO            ")
+        //     if is_weekly_open
+        //         if can_show_weekly
+        //             label.set_text(monthlyLabel, "WO / MO            ")
+        //         if can_show_daily and can_show_weekly
+        //             label.set_text(monthlyLabel, "DO / WO / MO                ")
+
+        // the start of the line is drew from the first week of the month
+        // if the first day of the weekly candle (monday) is the 2nd of the month
+        // we fix the start of the line position on the Prev weekly candle
+        if timeframe.isweekly and dayofweek(monthly_time) != dayofweek.monday
+            line.set_x1(monthlyLine, monthly_time - (weekly_time - weekly_time[1]))
+
+//----
+
+ //@version=6
+//indicator("EMA + ORB RKY", shorttitle="EMA + ORB by RKY", overlay=true, max_boxes_count=50)
+
+// ─────────────────────────────────────────────
+// 1. HIGHER TIMEFRAME EMA SETTINGS
+// ─────────────────────────────────────────────
+showEMAs = input.bool(false, "Plot EMAs")
+ema50 = ta.ema(close, 50)
+plot(showEMAs ? ema50 : na, "50 EMA", color=color.white, linewidth=2)
+
+
+hightime1 = input.bool(true, title="Show Higher Timeframe 1?")
+EMA1_Length = input.int(20, minval=1, title="EMA Length TF #1")
+resMult1 = input.int(1, minval=1, title="Timeframe 1 Multiplier")
+
+hightime2 = input.bool(true, title="Show Higher Timeframe 2?")
+EMA2_Length = input.int(20, minval=1, title="EMA Length TF #2")
+resMult2 = input.int(3, minval=1, title="Timeframe 2 Multiplier")
+
+hightime3 = input.bool(true, title="Show Higher Timeframe 3?")
+EMA3_Length = input.int(20, minval=1, title="EMA Length TF #3")
+resMult3 = input.int(12, minval=1, title="Timeframe 3 Multiplier")
+
+hightime4 = input.bool(true, title="Show Higher Timeframe 4?")
+EMA4_Length = input.int(20, minval=1, title="EMA Length TF #4")
+resMult4 = input.int(48, minval=1, title="Timeframe 4 Multiplier")
+
+hightime5 = input.bool(true, title="Show Higher Timeframe 5?")
+EMA5_Length = input.int(20, minval=1, title="EMA Length TF #5")
+resMult5 = input.int(288, minval=1, title="Timeframe 5 Multiplier")
+
+// ─────────────────────────────────────────────
+// 2. EMA CALCULATIONS
+// ─────────────────────────────────────────────
+
+EMA1 = ta.ema(close, EMA1_Length)
+EMA2 = ta.ema(close, EMA2_Length)
+EMA3 = ta.ema(close, EMA3_Length)
+EMA4 = ta.ema(close, EMA4_Length)
+EMA5 = ta.ema(close, EMA5_Length)
+
+f_multipleOfRes(_mult) =>
+    float targetResInMin = timeframe.multiplier * _mult * (
+         timeframe.isseconds ? 1.0 / 60.0 :
+         timeframe.isminutes ? 1.0 :
+         timeframe.isdaily ? 1440.0 :
+         timeframe.isweekly ? 10080.0 :
+         timeframe.ismonthly ? 43800.0 : na)
+
+    targetResInMin <= 0.0417 ? "1S" :
+     targetResInMin <= 0.167 ? "5S" :
+     targetResInMin <= 0.376 ? "15S" :
+     targetResInMin <= 0.751 ? "30S" :
+     targetResInMin <= 1440 ? str.tostring(math.round(targetResInMin)) :
+     targetResInMin <= 43800 ?
+         str.tostring(math.round(math.min(targetResInMin / 1440.0, 365))) + "D" :
+         str.tostring(math.round(math.min(targetResInMin / 43800.0, 12))) + "M"
+
+resString1 = f_multipleOfRes(resMult1)
+resString2 = f_multipleOfRes(resMult2)
+resString3 = f_multipleOfRes(resMult3)
+resString4 = f_multipleOfRes(resMult4)
+resString5 = f_multipleOfRes(resMult5)
+
+// Previous completed EMA value from each requested timeframe.
+security_1 = request.security(syminfo.tickerid, resString1, EMA1[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+security_2 = request.security(syminfo.tickerid, resString2, EMA2[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+security_3 = request.security(syminfo.tickerid, resString3, EMA3[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+security_4 = request.security(syminfo.tickerid, resString4, EMA4[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+security_5 = request.security(syminfo.tickerid, resString5, EMA5[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+
+ss1 = hightime1 ? security_1 : na
+ss2 = hightime2 ? security_2 : na
+ss3 = hightime3 ? security_3 : na
+ss4 = hightime4 ? security_4 : na
+ss5 = hightime5 ? security_5 : na
+
+sema1 = ta.sma(ss1, resMult1)
+sema2 = ta.sma(ss2, resMult2)
+sema3 = ta.sma(ss3, resMult3)
+sema4 = ta.sma(ss4, resMult4)
+sema5 = ta.sma(ss5, resMult5)
+
+// ─────────────────────────────────────────────
+// 3. EMA PLOTS
+// ─────────────────────────────────────────────
+
+plot(sema1, color=#ff0000, linewidth=1, title="EMA 1")
+plot(sema2, color=#f5af00, linewidth=1, title="EMA 2")
+plot(sema3, color=#2eff00, linewidth=1, title="EMA 3")
+plot(sema4, color=#0031ff, linewidth=1, title="EMA 4")
+plot(sema5, color=#da00ff, linewidth=1, title="EMA 5")
+
+// ─────────────────────────────────────────────
+// 4. TREND CONDITIONS
+// ─────────────────────────────────────────────
+
+LL1 = sema1 > sema2
+LL2 = sema1 > sema2 and sema2 > sema3
+
+SS1 = sema1 < sema2
+SS2 = sema1 < sema2 and sema2 < sema3
+
+orbcolor1 = LL1 ? color.lime : SS1 ? color.red : color.yellow
+orbcolor2 = LL2 ? color.lime : SS2 ? color.red : color.yellow
+
+// ─────────────────────────────────────────────
+// 5. SESSION SETTINGS
+// Times use the symbol's exchange timezone.
+// ─────────────────────────────────────────────
+    
+londonSession = input.session("0300-0500", title="London Session")
+newYorkSession = input.session("0900-1300", title="New York Session")
+asiaSession = input.session("2000-0000", title="Asia Session")
+
+showLondon = input.bool(false, title="Show London Session ORB?")
+showNewYork = input.bool(true, title="Show New York Session ORB?")
+showAsia = input.bool(false, title="Show Asia Session ORB?")
+
+asiaOrbTimeFrame = input.timeframe("60", title="Asia Opening Range Length")
+londonOrbTimeFrame = input.timeframe("30", title="London Opening Range Length")
+newYorkOrbTimeFrame = input.timeframe("15", title="New York Opening Range Length")
+
+inLondon = not na(time(timeframe.period, londonSession))
+inNewYork = not na(time(timeframe.period, newYorkSession))
+inAsia = not na(time(timeframe.period, asiaSession))
+
+newLondon = inLondon and not inLondon[1]
+newNewYork = inNewYork and not inNewYork[1]
+newAsia = inAsia and not inAsia[1]
+
+// ─────────────────────────────────────────────
+// 6. OPENING RANGE CALCULATION
+// Captures the first candle of the selected
+// timeframe whose start is inside the session.
+// ─────────────────────────────────────────────
+
+f_sessionRange(_session) =>
+    sessionActive = not na(time(timeframe.period, _session))
+    sessionStart = sessionActive and not sessionActive[1]
+
+    var float rangeHigh = na
+    var float rangeLow = na
+
+    if sessionStart
+        rangeHigh := high
+        rangeLow := low
+
+    [rangeHigh, rangeLow]
+
+[londonOrbH, londonOrbL] = request.security(
+     syminfo.tickerid,
+     londonOrbTimeFrame,
+     f_sessionRange(londonSession),
+     gaps=barmerge.gaps_off,
+     lookahead=barmerge.lookahead_off)
+
+[newYorkOrbH, newYorkOrbL] = request.security(
+     syminfo.tickerid,
+     newYorkOrbTimeFrame,
+     f_sessionRange(newYorkSession),
+     gaps=barmerge.gaps_off,
+     lookahead=barmerge.lookahead_off)
+
+[asiaOrbH, asiaOrbL] = request.security(
+     syminfo.tickerid,
+     asiaOrbTimeFrame,
+     f_sessionRange(asiaSession),
+     gaps=barmerge.gaps_off,
+     lookahead=barmerge.lookahead_off)
+
+// ─────────────────────────────────────────────
+// 7. CURRENT LONDON ORB ONLY
+// ─────────────────────────────────────────────
+
+var box londonBox = na
+
+if newLondon
+    if not na(londonBox)
+        box.delete(londonBox)
+
+    londonBox := na
+
+    if showLondon and not na(londonOrbH) and not na(londonOrbL)
+        londonBox := box.new(
+             left=bar_index,
+             top=londonOrbH,
+             right=bar_index,
+             bottom=londonOrbL,
+             xloc=xloc.bar_index,
+             border_color=color.new(color.lime, 100),
+             bgcolor=color.new(orbcolor1, 85))
+
+if inLondon and showLondon and not na(londonBox)
+    box.set_right(londonBox, bar_index)
+    box.set_top(londonBox, londonOrbH)
+    box.set_bottom(londonBox, londonOrbL)
+    box.set_bgcolor(londonBox, color.new(orbcolor1, 85))
+
+if not showLondon and not na(londonBox)
+    box.delete(londonBox)
+    londonBox := na
+
+// ─────────────────────────────────────────────
+// 8. CURRENT NEW YORK ORB ONLY
+// ─────────────────────────────────────────────
+
+var box newYorkBox = na
+
+if newNewYork
+    if not na(newYorkBox)
+        box.delete(newYorkBox)
+
+    newYorkBox := na
+
+    if showNewYork and not na(newYorkOrbH) and not na(newYorkOrbL)
+        newYorkBox := box.new(
+             left=bar_index,
+             top=newYorkOrbH,
+             right=bar_index,
+             bottom=newYorkOrbL,
+             xloc=xloc.bar_index,
+             border_color=color.new(color.aqua, 100),
+             bgcolor=color.new(orbcolor1, 85))
+
+if inNewYork and showNewYork and not na(newYorkBox)
+    box.set_right(newYorkBox, bar_index)
+    box.set_top(newYorkBox, newYorkOrbH)
+    box.set_bottom(newYorkBox, newYorkOrbL)
+    box.set_bgcolor(newYorkBox, color.new(orbcolor1, 85))
+
+if not showNewYork and not na(newYorkBox)
+    box.delete(newYorkBox)
+    newYorkBox := na
+
+// ─────────────────────────────────────────────
+// 9. CURRENT ASIA ORB ONLY
+// ─────────────────────────────────────────────
+
+var box asiaBox = na
+
+if newAsia
+    if not na(asiaBox)
+        box.delete(asiaBox)
+
+    asiaBox := na
+
+    if showAsia and not na(asiaOrbH) and not na(asiaOrbL)
+        asiaBox := box.new(
+             left=bar_index,
+             top=asiaOrbH,
+             right=bar_index,
+             bottom=asiaOrbL,
+             xloc=xloc.bar_index,
+             border_color=color.new(color.orange, 100),
+             bgcolor=color.new(orbcolor1, 85))
+
+if inAsia and showAsia and not na(asiaBox)
+    box.set_right(asiaBox, bar_index)
+    box.set_top(asiaBox, asiaOrbH)
+    box.set_bottom(asiaBox, asiaOrbL)
+    box.set_bgcolor(asiaBox, color.new(orbcolor1, 85))
+
+if not showAsia and not na(asiaBox)
+    box.delete(asiaBox)
+    asiaBox := na

@@ -1,0 +1,102 @@
+{#- Market context panel. Set ctx_compact=true before including for a one-line strip. -#}
+<style>
+  .mc-wrap { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px 14px; color: #e6edf3; }
+  .mc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .mc-title { font-weight: 700; font-size: 14px; }
+  .mc-bias { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #21262d; }
+  .mc-bias.bull { background: #23863633; color: #3fb950; } .mc-bias.bear { background: #f8514933; color: #f85149; }
+  .mc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+  .mc-cell { background: #0d1117; border: 1px solid #262c38; border-radius: 6px; padding: 6px 8px; }
+  .mc-cell small { display: block; color: #8b949e; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+  .mc-cell b { font-variant-numeric: tabular-nums; font-size: 15px; }
+  .mc-notes { margin: 10px 0 0; padding-left: 18px; font-size: 13px; }
+  .mc-notes li.bull { color: #7ee787; } .mc-notes li.bear { color: #ffa198; } .mc-notes li.flat { color: #c9d1d9; }
+  .mc-err { color: #d29922; font-size: 12px; margin-top: 6px; }
+  .mc-muted { color: #8b949e; font-size: 12px; }
+  .mc-pos { color: #3fb950; } .mc-neg { color: #f85149; }
+  .mc-strip { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
+  .mc-strip span b { font-variant-numeric: tabular-nums; }
+</style>
+<div class="mc-wrap mb-3" id="mcRoot" data-compact="{{ 'true' if ctx_compact else 'false' }}">
+  <div class="mc-head">
+    <span class="mc-title">📊 Market context</span>
+    <span class="mc-bias" id="mcBias">Loading…</span>
+    <span class="mc-muted" id="mcUpdated"></span>
+    {% if ctx_compact %}<a class="mc-muted ms-auto" href="/market">Details ↗</a>{% endif %}
+  </div>
+  <div id="mcBody"><div class="mc-muted">Fetching option chain, FII/DII and NIFTY regime…</div></div>
+</div>
+<script>
+(function () {
+  const root = document.getElementById('mcRoot');
+  const compact = root.dataset.compact === 'true';
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const n = (v, d = 0) => v == null ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d });
+  const sgn = (v, d = 0, s = '') => v == null ? '—' : `<span class="${v > 0 ? 'mc-pos' : v < 0 ? 'mc-neg' : ''}">${v > 0 ? '+' : ''}${n(v, d)}${s}</span>`;
+  const cell = (k, v, tip = '') => `<div class="mc-cell" title="${esc(tip)}"><small>${k}</small><b>${v}</b></div>`;
+
+  function render(c) {
+    const o = c.options || {}, nf = c.nifty || {}, b = c.bias || {}, reg = nf.regime || {}, piv = nf.pivots || {};
+    const fii = (c.fii_dii || []).find(f => f.category === 'FII'), dii = (c.fii_dii || []).find(f => f.category === 'DII');
+    const ob = c.openbb || {}, macro = ob.macro || {}, comp = (ob.indexes || {}).COMP || {};
+    const obEnabled = Boolean(c.openbb);
+    const biasEl = document.getElementById('mcBias');
+    biasEl.textContent = (b.label || '—') + (b.score != null ? ` (${b.score > 0 ? '+' : ''}${b.score})` : '');
+    biasEl.className = 'mc-bias ' + (b.score > 0 ? 'bull' : b.score < 0 ? 'bear' : '');
+    document.getElementById('mcUpdated').textContent = c.updated ? 'Updated ' + c.updated.slice(11, 16) + ' IST' : '';
+    let html;
+    if (compact) {
+      html = `<div class="mc-strip">
+        <span>PCR <b>${n(o.pcr, 2)}</b></span><span>Max pain <b>${n(o.max_pain)}</b></span>
+        <span>OI range <b>${n(o.put_wall)}–${n(o.call_wall)}</b></span>
+        <span>VIX <b>${n(o.vix, 2)}</b></span>
+        <span>Regime <b>${esc(reg.label || '—')}</b></span>
+        <span>FII <b>${fii ? sgn(fii.net, 0, ' cr') : '—'}</b></span><span>DII <b>${dii ? sgn(dii.net, 0, ' cr') : '—'}</b></span>
+        ${obEnabled ? `<span>US 10Y <b>${macro.DGS10 ? n(macro.DGS10.value, 2) + '%' : '—'}</b></span>
+        <span>Nasdaq Composite <b>${n(comp.price, 0)}</b></span>` : ''}
+      </div>`;
+    } else {
+      html = `<div class="mc-grid">
+        ${cell('NIFTY spot', n(o.spot ?? nf.last, 2))}
+        ${cell('PCR (OI)', n(o.pcr, 2), 'Put OI ÷ Call OI across the chain')}
+        ${cell('Max pain', n(o.max_pain), 'Expiry price where option writers pay least')}
+        ${cell('Put wall', n(o.put_wall), 'Highest put OI near ATM (support)')}
+        ${cell('Call wall', n(o.call_wall), 'Highest call OI near ATM (resistance)')}
+        ${cell('OI chg CE / PE', sgn(o.call_oi_chg_lakh, 1) + ' / ' + sgn(o.put_oi_chg_lakh, 1), 'Lakh contracts, ATM ±10 strikes')}
+        ${cell('India VIX', n(o.vix, 2) + (o.vix_chg_pct != null ? ' ' + sgn(o.vix_chg_pct, 1, '%') : ''))}
+        ${cell('Regime', esc(reg.label || '—'), reg.adx != null ? 'ADX ' + reg.adx + ' · EMA20 ' + reg.ema20 + ' vs EMA50 ' + reg.ema50 : '')}
+        ${cell('FII cash', fii ? sgn(fii.net, 0, ' cr') : '—', fii ? 'Buy ' + n(fii.buy) + ' / Sell ' + n(fii.sell) + ' · ' + (fii.date || '') : '')}
+        ${cell('DII cash', dii ? sgn(dii.net, 0, ' cr') : '—', dii ? 'Buy ' + n(dii.buy) + ' / Sell ' + n(dii.sell) + ' · ' + (dii.date || '') : '')}
+        ${cell('CPR (BC–TC)', piv.bc ? n(piv.bc) + '–' + n(piv.tc) : '—', piv.pivot ? 'Pivot ' + piv.pivot + ' · width ' + piv.width_pct + '%' : '')}
+        ${cell('R1 / S1', piv.r1 ? n(piv.r1) + ' / ' + n(piv.s1) : '—', piv.r2 ? 'R2 ' + piv.r2 + ' · S2 ' + piv.s2 : '')}
+        ${cell('Gap', nf.gap_pts != null ? sgn(nf.gap_pts, 1, ' pts') : '—', nf.prev ? 'vs prior close ' + nf.prev.close : '')}
+        ${obEnabled ? cell('US 10Y yield', macro.DGS10 ? n(macro.DGS10.value, 2) + '%' : '—', macro.DGS10 ? 'FRED · ' + (macro.DGS10.date || '') : '') : ''}
+        ${obEnabled ? cell('US CPI index', macro.CPIAUCSL ? n(macro.CPIAUCSL.value, 1) : '—', macro.CPIAUCSL ? 'FRED · ' + (macro.CPIAUCSL.date || '') : '') : ''}
+        ${obEnabled ? cell('US unemployment', macro.UNRATE ? n(macro.UNRATE.value, 1) + '%' : '—', macro.UNRATE ? 'FRED · ' + (macro.UNRATE.date || '') : '') : ''}
+        ${obEnabled ? cell('Nasdaq Composite', comp.price != null ? n(comp.price, 0) + (comp.change_percent != null ? ' ' + sgn(comp.change_percent, 2, '%') : '') : '—', 'OpenBB Nasdaq · context only') : ''}
+      </div>
+      <ul class="mc-notes">${(b.notes || []).map(x => `<li class="${esc(x.tone)}">${esc(x.text)}</li>`).join('')}</ul>
+      <div class="mc-muted">Context only — not a trade signal. FII/DII are NSE provisional cash-market figures (₹ crore). OpenBB data is informational and does not affect signals.</div>`;
+    }
+    const errs = Object.entries(c.errors || {}).concat(
+      Object.entries(ob.errors || {}).map(([k, v]) => ['OpenBB ' + k, v])
+    );
+    if (errs.length) html += `<div class="mc-err">${errs.map(([k, v]) => esc(k) + ': ' + esc(v)).join(' · ')}</div>`;
+    document.getElementById('mcBody').innerHTML = html;
+  }
+
+  async function load() {
+    try {
+      const r = await fetch('/api/market/context', { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || r.status);
+      render(d);
+    } catch (e) {
+      document.getElementById('mcBias').textContent = 'Unavailable';
+      document.getElementById('mcBody').innerHTML = `<div class="mc-err">${esc(e.message)}</div>`;
+    }
+  }
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 60000);
+})();
+</script>

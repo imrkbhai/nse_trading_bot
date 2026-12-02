@@ -1,0 +1,207 @@
+# Fyers NSE Signal Bot
+
+A Python signal-scanning app for NSE cash equities and NIFTY options using Fyers market data. The combined `main.py` runner publishes signals to the local dashboard and optional Telegram notifications; it does not place live or paper orders.
+
+## Architecture
+
+- `data/fyers_client.py` wraps Fyers history, quote, and option-chain data using normal TLS certificate verification. If your environment uses a private CA, configure `REQUESTS_CA_BUNDLE`; do not disable certificate checks.
+- `signals/signal_engine.py` evaluates the existing equity strategy.
+- `fno/options_engine.py` evaluates the NIFTY options strategy.
+- `scanner.py` and `fno/fno_scanner.py` fetch data and publish signals.
+- `bot_runner.py` coordinates both scanners in one cycle and surfaces scanner failures.
+- `market/india_market.py` and `market/global_market.py` poll live quotes in the background for the dashboard pages.
+- `market/chart_data.py` serves candles, symbol search and market calendars to the Pine Script chart page; `dashboard/pine_store.py` stores your `.pine` scripts.
+- `market/holidays.py` + `market/nse_holidays.json` is the NSE trading calendar (weekends, exchange holidays, pre-open/open/closed).
+- `storage/signal_store.py` keeps every signal in SQLite (`db/trading.db`); `performance/tracker.py` resolves outcomes and `performance/stats.py` computes win rate, expectancy and drawdown.
+- `alerts/tradingview_webhook.py` turns TradingView alerts into dashboard signals.
+- `alerts/ai_agent_lens.py` validates versioned AI Lens packets; `storage/ai_agent_lens_store.py` stores them separately from trade signals.
+- `strategies/pine_port.py` ports the Pine indicators in `pine/` (VWAP EMA rejection, ORB breakout, volume-profile value area); `strategies/regime.py` is the ADX/EMA/VIX regime filter.
+- `dashboard/ai_research.py` adapts Fyers history to the optional, vendored AI Trading Strategy Agents pipeline.
+- `market/context.py` builds the market context (PCR, max pain, OI walls, FII/DII, NIFTY regime, CPR pivots).
+- `data/openbb_provider.py` optionally enriches the market context with OpenBB FRED/Nasdaq data and exposes SEC annual income statements.
+- `main.py` validates the Fyers session and runs the market-hours scheduler, outcome tracker and dashboard.
+
+The third reference repository (`arshadakl/intraday-trading-bot`) informed the separation between broker/data access, strategy evaluation, scanning, and orchestration. Its Angel One integration and 3-minute breakout rules are not used here. The equity strategy remains this project's existing multi-filter strategy (VWAP, EMA pullback, IFVG/order blocks, liquidity sweep, and volume); RSI is reported as context, not an entry trigger. The FNO CE entry requires CE premium above its VWAP and EMA 20 plus NIFTY above spot VWAP and EMA 20; PE entry retains its existing VWAP rule. Non-gating smart-money context (confirmed BOS/CHoCH, FVG, and liquidity sweeps) is shown in live status and replay signal reasons. It uses closed candles only and does not change entry qualification. AI-Trader is tracked as a reference only; this project does not connect to its remote publishing or copy-trading service.
+
+`tradesdontlie/tradingview-mcp` is a local TradingView chart-analysis bridge, not a Fyers execution or market-data adapter. `marketcalls/openbulland` was unavailable at the provided GitHub URL (404) during analysis.
+
+## Setup
+
+1. Use Python 3.10 or later.
+2. Install dependencies: `python -m pip install -r requirements.txt`
+3. Copy `.env.example` to `.env` and fill in the Fyers client ID, secret, and current access token. Keep `.env` private.
+4. Start the combined bot: `python main.py`
+5. Open `http://127.0.0.1:5000`.
+
+The optional AI strategy research page needs its own dependencies: `python -m pip install -r requirements-research.txt`. The normal bot and dashboard do not import or require those packages at startup.
+
+Fyers access tokens are typically renewed each trading day. `auth_fyers.py` can refresh the token interactively. The NIFTY options scanner attempts to discover ATM contracts from Fyers' option chain; configured CE/PE symbols are only fallbacks.
+
+**Automatic token renewal.** A normal login also saves a 15-day `FYERS_REFRESH_TOKEN` to `.env`. Add your Fyers trading PIN as `FYERS_PIN` and the bot renews the daily access token itself (at startup and hourly from 06:05 IST), updating every running Fyers client without a restart. If renewal fails, or the refresh token is within 48 hours of expiring, you get one Telegram alert; run `python auth_fyers.py` to log in again. `python main.py --no-prompt` never waits for input: it exits with a Telegram alert if the token can't be renewed.
+
+**Paper trading and risk limits.** With `PAPER_ENABLED=true` (default) every tracked signal becomes a simulated trade sized from `RISK_CAPITAL` x `RISK_PER_TRADE_PCT` (whole lots for NIFTY options, `PAPER_LOT_SIZE`). A signal is rejected, with the reason recorded, when its stop is missing or too wide for the risk budget, `MAX_OPEN_TRADES` or `PAPER_MAX_TRADES_DAY` is reached, or realised losses plus open risk would pass `DAILY_MAX_LOSS_R`. Rules in the style of StockSharp's risk manager also apply: one open trade per symbol (`PAPER_ONE_PER_SYMBOL`), a pause after a stop-out (`PAPER_COOLDOWN_MIN`) and an order-frequency cap (`PAPER_MAX_ORDERS_HOUR`). Brokerage (`PAPER_BROKERAGE` per order) and slippage (`PAPER_SLIPPAGE_PCT` per side) are deducted. Results, plus Sharpe / Sortino / Calmar / max drawdown of the paper account (as Zipline reports for a strategy), are on the Performance page and at `/api/paper`; no orders are ever placed.
+
+**Analyst committee** (`signals/committee.py`, `/api/signals/<id>/committee`): a rule-based bull/bear debate in the spirit of TradingAgents. Seven narrow analysts (signal quality, market tilt, NIFTY regime, volatility, reward:risk, timing, and the strategy's own last 30 trades) vote on a signal and produce a 0-100 score with a TAKE / WATCH / SKIP verdict and the bull and bear points. It needs no LLM. Every paper trade shows its verdict; set `PAPER_COMMITTEE_MIN_SCORE` (e.g. 50) to make it reject low scorers.
+
+**Robustness check** (Performance page, `/api/performance/validation`): bootstrap confidence on expectancy, a Monte Carlo of trade order (drawdown spread, chance of finishing negative), expectancy across consecutive time slices, per-trade VaR / expected shortfall and the deepest drawdowns, all in R. It says "insufficient" until there are 30 closed trades. Methods are modelled on [HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading) (MIT); the code in `performance/validation.py` is our own.
+
+**Vibe-Trading research agent (optional, separate install).** It lives in its own venv at `~/vibe-trading` so its dependencies never touch the bot. Run it through `.\vibe_trading.ps1 <vibe-trading args>`, which uses a local Ollama model (default `qwen2.5:7b`, override with `$env:VIBE_MODEL`) or Gemini (`$env:VIBE_PROVIDER = "gemini"` with `GEMINI_API_KEY` in your user environment) and trusts the Windows certificate store for HTTPS. `.\vibe_trading.ps1 alpha list` needs no model. The agent features (`run -p "..."`, `serve`) need a model that can use tools reliably; a 1.7B model cannot.
+
+**Terminal** (`/terminal`): our own keyboard-first, multi-chart workspace, modelled on the workflow of [LuxAlgo Vela](https://github.com/LuxAlgo/Vela) (Apache-2.0) but written from scratch on a plain canvas with no third-party chart code. Its charts and symbol picker are limited to NSE instruments using Fyers. One, two or four charts, each with its own symbol and timeframe; start typing for symbol search, type digits for a timeframe, `?` lists every shortcut. Candles / Heikin Ashi / bars / line / area; VWAP, EMA, SMA, Bollinger, Supertrend, volume, RSI and MACD; horizontal-line, trend-line and rectangle drawings; crosshair sync; PNG export; IST/UTC time zones; older history loads as you scroll left. It also draws what the bot is doing: signal arrows, and the entry, stop and target of open paper trades, plus the shared watchlist, signals and paper-position tabs. Layout, symbols, indicators and drawings persist in the browser. The **Charts** navigation now opens Wickline; its earlier Pine Script page remains available at `/pine-chart`.
+
+The shared **Watchlist** is stored in the project's SQLite database and is shown in the Charts side panel. Add or remove supported NSE/BSE, FX/metals, and Binance symbols there; changes sync to the shared list. The legacy `/watchlist` page remains available by direct URL, and Terminal shows saved symbols as links to Charts. The home dashboard's Market health card reports the latest available Fyers and TradingView provider state and update age; it reads existing snapshots and does not start lazy market services.
+
+**Custom indicators in the terminal.** `ƒx Indicators → + New custom indicator…` opens a JavaScript editor (the code is the body of `async (api) => { … return { plots, signals, boxes, candleColors } }`; the API reference is in the dialog). Indicators can draw lines (optionally colour-per-bar), BUY/SELL labels, boxes (including histograms that extend past the last bar) and recolour candles, can fetch higher-timeframe bars with `await api.htf('15')`, and re-run on every new bar. Two are installed on first use as editable examples: **EMA + VWAP RKY** and **VWAP Volume Profile** (a port of BigBeluga's Pine indicator; credit to its author). Pine Script itself still runs only on `/pine-chart`. Candle requests are paced to respect Fyers' 5 requests/second limit, and the chart server now retries briefly on a rate-limit reply instead of pausing the symbol.
+
+**Pine Script in the terminal.** Every script in `pine_scripts/` (the same manifest `/pine-chart` uses, so scripts saved there appear automatically) is listed under `ƒx Indicators → Pine Script` and runs **unmodified** through PineTS (AGPL-3.0, the pinned build `/pine-chart` already loads from the CDN) in a Web Worker, so the page stays responsive. Plots, `plotshape`/`plotchar` markers, `bgcolor`, `barcolor`, and `line` / `label` / `box` drawings are rendered. A script re-runs when a new bar appears, not on every tick. Light scripts take under 3 s; the two RKY Intraday Toolkits take roughly 40-60 s (marked "slow"). Limits: the last 800 bars are sent, higher-timeframe `request.security` data is aggregated from those bars rather than fetched (so long-period higher-timeframe averages can differ slightly from TradingView), tables are not drawn, and only overlay scripts are supported.
+
+**Logs** rotate at `LOG_MAX_MB` (default 5) with `LOG_BACKUPS` old copies. `scanner.log` and `fno_scanner.log` stay in the project folder; the Fyers SDK logs now go to `logs/`.
+
+## Live dashboards
+
+With `python main.py` running, every page shares one navigation bar with a live status strip: NSE market phase (holiday-aware, with the next holiday in the tooltip), Fyers token status, last scan time, open tracked trades and an IST clock.
+
+- **India market** — `http://127.0.0.1:5000/market`: NIFTY 50, BANK NIFTY, FIN NIFTY, MIDCAP SELECT, NIFTY NEXT 50, SENSEX and India VIX; sector heatmap; NIFTY 50 breadth, top gainers/losers and stock heatmap; an intraday candlestick chart (click any index, sector or stock). Quotes come from Fyers every `MARKET_REFRESH_SECONDS` (default 30s; `.env.example` uses 5s) while NSE is open, and every 60s otherwise. NIFTY 50 constituents are downloaded from NSE at startup, with a built-in fallback list. If the Fyers token expires, the page shows a banner telling you to run `python auth_fyers.py` and restart.
+- **Performance** — `http://127.0.0.1:5000/performance`; see below.
+
+### Market context panel
+
+The Market page shows a context panel (and the Signals page a one-line summary), refreshed every minute and every 5 minutes for the scanner:
+
+- **Options** (Fyers NIFTY option chain): PCR, max pain, put wall / call wall (highest OI near ATM = support / resistance), CE/PE OI change, India VIX.
+- **FII / DII** provisional cash-market net (₹ crore) from NSE. NSE sometimes blocks automated requests; the panel then shows "NSE unavailable" and retries in 5 minutes.
+- **NIFTY**: regime (ADX/EMA, see below), prior-day CPR (pivot, BC–TC, R1/S1, R2/S2) and today's gap.
+- A plain-language **bias** (-3..+3) combining PCR, FII flow and regime. It is context, not a signal.
+
+### Optional OpenBB data
+
+OpenBB augments—not replaces—the existing data sources. It is disabled by default and does not affect signal qualification, trade sizing, risk checks, or broker execution. Fyers remains the source for NSE prices, option chains and orders; TradingView remains the global quote and technical-rating source.
+
+To enable the supported OpenBB surfaces:
+
+1. Install the optional providers in the same Python environment: `python -m pip install -r requirements-openbb.txt`.
+2. Set `OPENBB_ENABLED=true` and a private `FRED_API_KEY` in `.env`. FRED credentials are only needed for the FRED macro series; never put the key in chat or source control.
+3. Restart the app. The shared Market context panel will show the US 10-year yield, CPI index, unemployment rate and Nasdaq Composite when available. Values are informational, cached and explicitly sourced through OpenBB.
+4. Request annual US company income statements at `/api/openbb/company/<ticker>/financials` (for example, `/api/openbb/company/AAPL/financials`). SEC data is retrieved on demand and cached; invalid symbols and provider failures return explicit errors.
+
+OpenBB V5 does not replace the project's Fyers-backed NSE options/order flow or TradingView's broad forex, commodity and crypto coverage. Provider availability, credentials and rate limits vary; if an OpenBB source fails, existing market services continue to work and the context panel reports the error.
+
+### Signal details
+
+Click any row on the Signals or Performance page to open a drawer with the session's 5-minute candles, entry/target/stop/exit lines and markers, planned R:R, the reasons, and for FNO trades the T1/T2/SL events.
+- **Forex · Gold · Crypto** — `http://127.0.0.1:5000/forex` (or `python forex_main.py` on port 5003): XAUUSD and ETH/USDT live cards with day range and 15m/1h TradingView technical ratings, a TradingView chart, 13 forex pairs including USD/EUR/GBP vs INR, DXY, silver and BTC, forex session clocks, and the forex scanner's signals. Quotes come from TradingView's public scanner every `GLOBAL_REFRESH_SECONDS` (default 10s), backing off automatically if TradingView rate-limits.
+
+The forex page uses TradingView's public, unofficial scanner endpoint and embedded chart widget; availability and limits are controlled by TradingView. Technical ratings are indicator summaries, not trade recommendations.
+
+## Charts with Pine Script indicators
+
+The dashboard's **Charts** tab (`/chart`) opens Wickline when its local service is running. It provides simulated paper trading (with a separate replay account), custom JavaScript indicators and strategies, community scripts and roughly 100 built-in indicators. The older TradingView-style Pine page is available at `/pine-chart`, where you can run your own **Pine Script v5/v6** indicators and strategies. It supports NSE/BSE stocks and indices through Fyers, forex and metals through the project's FX provider, and crypto through Binance. If Wickline is unavailable, `/chart` falls back to the Pine page.
+
+- **Legacy Pine page toolbar:** symbol search across Fyers, FX, Yahoo and Binance (e.g. `NIFTY`, `RELIANCE`, `EURUSD`, `XAUUSD`, `ETHUSDT`), timeframes, 75+ built-in indicators, drawing tools, multi-chart layouts, alerts and chart settings. Click **Bar Replay**, then a historical candle, to rewind and use play/pause, next-bar stepping and playback speed; **Exit replay** restores the full chart and live updates. Your layout, indicators and drawings are saved in the browser.
+- **Pine Editor** (`{ } Pine Editor` button, docked at the bottom):
+  - Paste or write a script, then **Add to chart** (`Ctrl+Enter`). Errors appear in the editor console, and nothing is added if the script fails.
+  - Scripts are saved as `.pine` files in [`pine_scripts/`](pine_scripts) (`Ctrl+S`), named from the file-name box or the `indicator("…")` title. Saved scripts appear under **Indicators → My scripts** and stay on the chart after a reload.
+  - `Ctrl+Enter` on a script that's already on the chart updates it in place.
+  - Unsaved edits survive page reloads.
+- **Starter scripts:** EMA Cross + VWAP, Supertrend Signals, Opening Range and ICT 5 Entry Models (bullish FVG, BPR, IFVG, Breaker Block and Unicorn retests).
+- **AI Agent Lens:** the MIT-licensed `ai-agent-lens.pine` indicator is installed in `pine_scripts/` and appears in the chart's Pine Script picker. It calculates candle patterns, trend, momentum, strength, volatility, structure, levels, confluence scores and an ATR-based risk map.
+- **Open from other pages:** `/chart?symbol=NSE:RELIANCE&tf=15` opens Wickline on the requested symbol and timeframe. Open `/pine-chart` for the legacy Pine editor; broader global markets are available in Wickline.
+- **Default overlays:** every chart starts with VWAP and EMA 20 plotted; they are available in the chart's indicator list.
+
+How it works and its limits:
+
+- Scripts run in your browser through [PineTS](https://github.com/LuxAlgo/PineTS) (LuxAlgo's open-source Pine runtime) on the [Vela](https://github.com/LuxAlgo/Vela) chart library. These are independent projects, not TradingView. Most of Pine v5/v6 works, but some functions may be missing or behave differently, so compare important indicators against TradingView before relying on them.
+- The libraries are loaded from the jsdelivr CDN at pinned versions, so the page needs internet access. Vela is Apache-2.0 and shows a small attribution watermark that must stay visible. PineTS and its Vela add-on are AGPL-3.0, which is fine for personal use; offering this dashboard to others as a service brings AGPL obligations.
+- **Gold and silver:** `XAUUSD`/`XAGUSD` use Binance perpetual candles adjusted against public spot references when available, with Yahoo futures as fallback. This is not a direct OANDA feed. Other FX symbols and DXY use Yahoo; crypto uses Binance.
+- NSE candles come from your Fyers session and need a valid token.
+- The market-open badge for NSE uses weekday 09:15–15:30 IST hours and the holiday list in `market/nse_holidays.json`.
+- Pine scripts can only be saved or deleted from the computer running the bot, because scripts execute in the browser of anyone who opens the page.
+
+## Pine strategies in Python and the regime filter
+
+`strategies/pine_port.py` re-implements the TradingView scripts with Pine's own formulas (Wilder ATR/ADX, daily-anchored VWAP, EMA), so the bot and your charts agree:
+
+- `vwap_ema` — **VWAP EMA Early Rejection** from `pine/ema_orb_rky.pine`: same filters, confidence score and cooldown. Stop = rejection candle's wick − 0.1 ATR; target = `PINE_RR` × risk.
+- `orb` — **Opening Range Breakout**: first close beyond the `PINE_ORB_MINUTES` range, one per side per day, with the EMA trend. Stop = range midpoint (at least 0.5 ATR away). The Pine version uses higher-timeframe EMAs; the port approximates them with EMA20 vs EMA60 on the chart.
+- Signals note whether price is above, below or inside the **prior day's value area** (volume-profile POC/VAH/VAL, as in the footprint indicator).
+
+Enable them in the equity scanner with `PINE_STRATEGIES=vwap_ema,orb` (requires `EQUITY_SCANNER_ENABLED=true`). They run on closed 5-minute bars only.
+
+**Regime filter** (`REGIME_FILTER`): every equity/Pine signal is checked against the symbol's regime — ADX(14) ≥ `REGIME_ADX_TREND` = trending, < `REGIME_ADX_RANGE` = range-bound, EMA20 vs EMA50 for direction, India VIX ≥ `REGIME_VIX_HIGH` = high volatility.
+- `tag` (default): adds the regime to the reasons and cuts confidence by 10 for counter-trend or range-bound signals.
+- `block`: drops those signals. `off`: no filter.
+
+## AI Agent Lens and AI strategy research
+
+Both user-provided MIT repositories are preserved with their original notices under [`third_party/`](third_party/):
+
+- **AI Agent Lens** — select the Pine indicator on `/pine-chart` for local chart calculations. PineTS is not TradingView, so table rendering and some Pine v6 features may differ. For TradingView webhook alerts, set `TRADINGVIEW_WEBHOOK_SECRET` privately and point the alert to `/api/webhook/tradingview?token=<secret>` on a public HTTPS endpoint. The versioned `ai-agent-lens/v1` packets are validated, deduplicated by symbol/timeframe/event/candle time, and stored separately from signals. `/ai-lens` provides packet history and a button to copy the upstream analysis-only agent prompt with a selected packet. These packets do not notify Telegram, create signals, or place orders.
+- **AI Trading Strategy Agents** — install `requirements-research.txt` and open `/ai-research`. It fetches Fyers candles, runs market analysis, the strategy-agent swarm and its DSL validation, backtests, evolution and robustness gate, then saves reports under `.atsa/`. Completed runs are also stored separately in `.atsa/research_history.sqlite3`; compare saved symbols, actual candle windows, NIFTY 50 or Bank Nifty buy-and-hold returns, fee/slippage assumptions, gate outcomes, and rejected-candidate reasons. Benchmark returns are gross; strategy backtests use the selected costs. The page defaults to the deterministic `offline` provider. Selecting a remote or local model provider is an explicit action; configure credentials or local endpoints outside chat and source control. At least 250 candles are required for each symbol. Research results remain analysis-only, separate from signal history, and are never submitted as orders.
+- **Full upstream research features** — the original package, CLI, DSL, source adapters (synthetic, CSV, Yahoo and Binance), API, TUI, examples, tests and documentation remain available in `third_party/ai-trading-strategy-agents/`. After installation, run `atsa demo` for the offline demo or use `atsa --help`. Its optional FastAPI dashboard can be installed with `python -m pip install -e "third_party/ai-trading-strategy-agents[dashboard]"`.
+
+## Signal history and performance
+
+`main.py` stores every signal in SQLite (`SIGNAL_DB_PATH`, default `db/trading.db`) and imports the old `signal_history/*.json` files once at startup.
+
+- **Outcome tracking** — every `OUTCOME_TRACK_MINUTES` during the session and once at 15:40 IST:
+  - Equity and TradingView signals are replayed on 5-minute candles after the entry: stop or target, whichever comes first (a bar touching both counts as a stop). Anything still open at the session close is marked `EXPIRED` at the last close.
+  - FNO trades are closed by the options engine's own T1/T2/SL events (`TARGET`, `PARTIAL` = T1 then stop at entry, `STOP`); any still open after the close expire at the option's last price.
+  - Each closed trade gets P&L in points and in **R** (P&L ÷ initial risk). Old FNO rows that stored the spot ORB low as the stop have no R.
+- **Performance page** (`/performance`) — filter by range, source and symbol; win rate, expectancy (avg R), profit factor, total R, max drawdown, losing streak, a cumulative-R equity curve, and breakdowns by source, outcome, confidence band, hour and symbol.
+- **Risk panel** — today's realised R against `DAILY_MAX_LOSS_R` (turns red when the limit is hit) and a position-size calculator using `RISK_CAPITAL` and `RISK_PER_TRADE_PCT` (with a NIFTY lot button).
+- **Export** — `/api/signals/export.csv?range=30d&source=fno` (also on the Signals, FNO and Performance pages). `/api/signals/history` returns the same data as JSON.
+
+Outcomes are simulations from candle data, not fills: they ignore slippage, brokerage and taxes.
+
+## TradingView alerts (webhook)
+
+Set `TRADINGVIEW_WEBHOOK_SECRET` and point a TradingView alert's webhook URL to `https://<public-url>/api/webhook/tradingview?token=<secret>`. TradingView can only reach a public HTTPS address, so you need a tunnel (for example Cloudflare Tunnel or ngrok) to your PC.
+
+The same authenticated endpoint also accepts `ai-agent-lens/v1` JSON packets from the AI Agent Lens indicator. Those packets are stored in the separate AI Lens history and are not converted into trade signals. TradingView alerts/webhooks require an eligible TradingView plan; the local chart page alone does not deliver TradingView webhook calls.
+
+Recommended alert message (JSON):
+
+```json
+{"symbol": "{{exchange}}:{{ticker}}", "side": "BUY", "price": {{close}}, "target": 0, "stop": 0, "strategy": "VWAP EMA Rejection", "tf": "{{interval}}"}
+```
+
+Plain-text messages such as the `alertcondition()` texts in `pine/*.pine` (`"... BUY | {{ticker}} | Price: {{close}} | TF: {{interval}}"`, `"{{ticker}} ORB breakout UP at {{close}}"`) are parsed on a best-effort basis. Alerts appear on the Signals page tagged `tradingview`, go to Telegram if configured, and are tracked like equity signals (with target/stop if you send them, otherwise expired at the close).
+
+## Fyers token reminder
+
+The status bar shows how long the Fyers access token has left (read from the token itself). While `main.py` runs it checks hourly (07:00–21:00 IST, weekdays) and sends one Telegram message per token when it expires within `TOKEN_WARN_HOURS`, has expired, or is rejected by Fyers — so you can run `python auth_fyers.py` before the open.
+
+## Development
+
+```
+pip install -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+`.github/workflows/ci.yml` runs the same lint and tests on every push and pull request. `ruff.toml` enables correctness rules (syntax errors, undefined names, unused/duplicate definitions, mutable defaults), not style rules.
+
+`nifty-institutional-intelligence/` is a separate project with its own tests; its old nested copy was removed (backup: `archive/nifty-institutional-intelligence-nested-scaffold.zip`).
+
+## Market holidays
+
+`market/nse_holidays.json` lists NSE trading holidays (2026 is included). The scanner, live-market polling, chart calendars and status strip skip these days. Add the next year's dates to the file when NSE publishes them — no restart needed.
+
+## Security
+
+- The dashboard listens on `127.0.0.1` by default (`WEB_HOST`). The standalone `forex_main.py` and `fno_main.py` follow `WEB_HOST` too.
+- To use it from other devices, set `WEB_HOST=0.0.0.0` **and** `DASHBOARD_TOKEN`, then open `http://<pc-ip>:5000/?token=<token>` once per device (a cookie remembers it). Without a token, other devices can only view pages; scans, demo signals and Pine edits are refused.
+- Pine scripts can only be saved or deleted from the computer running the bot.
+
+## Safety and limitations
+
+- `main.py` forces `AUTO_TRADE_ENABLED` off in memory, regardless of `.env`. The bot only emits signals; it does not submit orders.
+- Signals, stop levels, and targets are informational—not investment advice or a promise of performance. Validate rules with historical data and a separate paper-trading process before making trading decisions.
+- Confirm option expiry, symbol availability, market holidays, and Fyers API permissions in the broker's current data. The option scanner can skip a cycle when contracts or market data are unavailable.
+- The `fno_main.py` entry point remains available for running only the options scanner; it also only generates signals.
+
+## Wickline charting sidecar
+
+The MIT-licensed [Wickline project](./wickline-main/README.md) is included in `wickline-main/`, with its original [license](./wickline-main/LICENSE) and notices retained. When Node.js 22 or newer is installed, `python main.py` starts its local server automatically; the dashboard's **Charts** tab opens Wickline. It runs separately from the Flask app at `127.0.0.1:5173`, so its APIs do not conflict with this project's routes. The legacy Pine Script page remains at `/pine-chart` and is linked from Wickline. If Node.js is unavailable, `/chart` falls back to the Pine page.
+
+Wickline brings its multi-market live charts, crypto exchange feeds, 100+ indicators, custom JavaScript indicators and strategies, chart layouts and drawing tools, alerts, replay and strategy backtesting, screeners, market heatmaps, options chains and Greeks, news and calendars, downloaded history, script community, and simulated paper trading. Its paper trading remains simulated and is not connected to this project's broker or order flow. See the upstream README for data-source and feature details.

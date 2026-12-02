@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forex · Gold · Crypto Live</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root {
+    --bg: #0b0c10; --surface: #13151a; --surface2: #181b22; --border: #2a2d35;
+    --text: #e6e6e6; --muted: #8a8f98; --green: #00e676; --red: #ff5252;
+    --gold: #ffc107; --eth: #8c8cff; --blue: #64b5f6; --purple: #ce93d8; --cyan: #00e5ff;
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; }
+  .navbar { background: var(--surface) !important; border-bottom: 1px solid var(--border); }
+  .navbar-brand { font-weight: 700; color: var(--gold) !important; }
+  .nav-link { color: #aaa !important; }
+  .nav-link:hover, .nav-link.active { color: #fff !important; }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .section-title { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 10px; }
+  .muted { color: var(--muted); font-size: .78rem; }
+  .up { color: var(--green); } .down { color: var(--red); } .flat { color: var(--muted); }
+
+  .session { font-size: .74rem; padding: 4px 10px; border-radius: 20px; border: 1px solid var(--border); color: var(--muted); }
+  .session.open { color: var(--green); border-color: rgba(0,230,118,.45); background: rgba(0,230,118,.08); }
+  .session .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 5px; }
+
+  .feat { border-radius: 14px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); cursor: pointer; transition: border-color .2s; height: 100%; }
+  .feat:hover { border-color: var(--blue); }
+  .feat.gold { border-top: 3px solid var(--gold); } .feat.eth { border-top: 3px solid var(--eth); }
+  .feat .label { font-size: .78rem; color: var(--muted); letter-spacing: .08em; }
+  .feat .price { font-size: 2.1rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .feat .chg { font-size: .95rem; font-variant-numeric: tabular-nums; }
+  .ohl { font-size: .74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .range { position: relative; height: 4px; background: var(--border); border-radius: 2px; margin: 12px 0 4px; }
+  .range .mark { position: absolute; top: -3px; width: 2px; height: 10px; background: var(--text); }
+
+  .rating { font-size: .66rem; font-weight: 600; padding: 2px 7px; border-radius: 4px; margin-right: 4px; display: inline-block; }
+  .r-STRONG_BUY  { background: rgba(0,230,118,.22); color: var(--green); }
+  .r-BUY         { background: rgba(0,230,118,.10); color: var(--green); }
+  .r-NEUTRAL     { background: #1f2229; color: var(--muted); }
+  .r-SELL        { background: rgba(255,82,82,.10); color: var(--red); }
+  .r-STRONG_SELL { background: rgba(255,82,82,.22); color: var(--red); }
+  .sigtag { font-size: .7rem; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
+  .sigtag.BUY { background: #0d2b1a; color: var(--green); } .sigtag.SELL { background: #2b0d0d; color: var(--red); }
+
+  .tab-btn { font-size: .78rem; padding: 3px 10px; }
+
+  .fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .fx { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+  .fx:hover { border-color: var(--blue); }
+  .fx .pair { font-weight: 700; font-size: .9rem; }
+  .fx .nm { font-size: .66rem; color: var(--muted); }
+  .fx .px { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
+  .sig-table { margin: 0; font-size: .82rem; }
+  .sig-table th { background: var(--surface2); color: var(--muted); font-size: .7rem; text-transform: uppercase; white-space: nowrap; }
+  .sig-table td { white-space: nowrap; vertical-align: middle; border-color: var(--border); }
+  .badge-model { border-radius: 4px; padding: 2px 6px; font-size: .68rem; font-weight: 600; }
+  .badge-model.bos { background: #1a0d2b; color: var(--purple); } .badge-model.ps { background: #0d2020; color: var(--cyan); }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2">
+  <a class="navbar-brand" href="/forex"><i class="bi bi-globe2 me-2"></i>Forex · Gold · Crypto</a>
+</nav>
+
+<div class="container-fluid px-3 py-3">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2" id="sessions"></div>
+    <span class="muted" id="updated">Connecting…</span>
+  </div>
+
+  <div id="alertBox" class="alert d-none py-2 small" role="alert"></div>
+
+  {% set kronos_symbols = [["XAUUSD", "GOLD (XAUUSD)"], ["XAGUSD", "SILVER (XAGUSD)"], ["BTCUSDT", "BITCOIN"], ["ETHUSDT", "ETHEREUM"], ["EURUSD", "EURUSD"], ["GBPUSD", "GBPUSD"], ["USDJPY", "USDJPY"]] %}
+  {% set kronos_default = "XAUUSD" %}
+  {% include "_kronos_bar.html" %}
+
+  <div class="panel mb-3">
+    <div class="d-flex justify-content-between align-items-center">
+      <div class="section-title">Market Watch</div>
+      <span class="muted mb-2"><i class="bi bi-box-arrow-up-right"></i> Click a symbol to open it in Charts (new tab)</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mb-3" id="marketTabs" role="tablist" aria-label="Market categories">
+      <button class="btn btn-sm btn-outline-secondary tab-btn active" type="button" role="tab" data-category="forex" aria-selected="true">Forex Pairs</button>
+      <button class="btn btn-sm btn-outline-secondary tab-btn" type="button" role="tab" data-category="crypto" aria-selected="false">Crypto</button>
+      <button class="btn btn-sm btn-outline-secondary tab-btn" type="button" role="tab" data-category="commodity" aria-selected="false">Commodities</button>
+      <button class="btn btn-sm btn-outline-secondary tab-btn" type="button" role="tab" data-category="global" aria-selected="false">Global Markets</button>
+    </div>
+    <div class="fx-grid" id="fxGrid" role="tabpanel" aria-live="polite"><div class="muted">Loading…</div></div>
+    <div class="muted text-center py-3" id="marketEmpty" hidden>No live quotes for this category.</div>
+    <div class="muted mt-3">Ratings are TradingView technical summaries (15m / 1h) — indicator readings, not trade recommendations.</div>
+  </div>
+
+  <div class="panel p-0 overflow-hidden">
+    <div class="d-flex justify-content-between align-items-center px-3 pt-3">
+      <div class="section-title mb-2">Scanner Signals (last 24 h)</div>
+      <span class="muted mb-2">Gold signals are computed on COMEX futures (GC=F) candles</span>
+    </div>
+    <table class="table table-dark sig-table">
+      <thead><tr><th>Time (IST)</th><th>Symbol</th><th>Model</th><th>Signal</th><th>Price</th><th>Target</th><th>Stop</th><th>Conf.</th><th>Reasons</th></tr></thead>
+      <tbody id="sigBody"><tr><td colspan="9" class="muted text-center py-4">No signals yet — scanner runs every 5 min</td></tr></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+const REFRESH_MS = {{ refresh_ms|default(10000) }};
+// Scanner names → live instrument ids, so cards can show the latest signal.
+const SCANNER_TO_ID = { GOLD: 'XAUUSD', ETHEREUM: 'ETHUSDT', SILVER: 'XAGUSD', BITCOIN: 'BTCUSDT' };
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (v, d) => (v == null || isNaN(v)) ? '—' :
+  Number(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const dir = v => v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
+const pct = v => (v == null) ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%`;
+const ratingBadges = r => ['15m', '1h'].map(k => r && r[k]
+  ? `<span class="rating r-${esc(r[k])}">${k} ${esc(r[k].replace('_', ' '))}</span>` : '').join('');
+
+let instruments = {};
+let lastSignals = {};
+let activeMarketCategory = 'forex';
+const CHART_TF = '15';
+
+// Live-page ids → chart symbols. The legacy Charts page handles its Fyers, FX and Binance feeds;
+// broader symbols continue to open in Wickline.
+const CHART_SYMBOLS = {
+  XAUUSD: 'FX:XAUUSD', XAGUSD: 'FX:XAGUSD', XPTUSD: 'YAHOO:PL=F',
+  XCUUSD: 'YAHOO:HG=F', USOIL: 'YAHOO:CL=F', UKOIL: 'YAHOO:BZ=F',
+  NATGAS: 'YAHOO:NG=F',
+  BTCUSDT: 'BINANCE:BTCUSDT', ETHUSDT: 'BINANCE:ETHUSDT', BNBUSDT: 'BINANCE:BNBUSDT',
+  SOLUSDT: 'BINANCE:SOLUSDT', XRPUSDT: 'BINANCE:XRPUSDT', ADAUSDT: 'BINANCE:ADAUSDT',
+  DOGEUSDT: 'BINANCE:DOGEUSDT', AVAXUSDT: 'BINANCE:AVAXUSDT', DOTUSDT: 'BINANCE:DOTUSDT',
+  LINKUSDT: 'BINANCE:LINKUSDT', POLUSDT: 'BINANCE:POLUSDT', LTCUSDT: 'BINANCE:LTCUSDT',
+  EURUSD: 'FX:EURUSD', GBPUSD: 'FX:GBPUSD', USDJPY: 'FX:USDJPY',
+  USDCHF: 'FX:USDCHF', AUDUSD: 'FX:AUDUSD', USDCAD: 'FX:USDCAD',
+  NZDUSD: 'FX:NZDUSD', EURGBP: 'FX:EURGBP', EURJPY: 'FX:EURJPY',
+  GBPJPY: 'FX:GBPJPY', AUDJPY: 'YAHOO:AUDJPY=X', EURCHF: 'YAHOO:EURCHF=X',
+  USDINR: 'FX:USDINR',
+  DXY: 'FX:DXY', SP500: 'YAHOO:^GSPC', DOW: 'YAHOO:^DJI', NASDAQ: 'YAHOO:^IXIC',
+  FTSE100: 'YAHOO:^FTSE', DAX: 'YAHOO:^GDAXI', CAC40: 'YAHOO:^FCHI',
+  NIKKEI: 'YAHOO:^N225', HANGSENG: 'YAHOO:^HSI', SHANGHAI: 'YAHOO:000001.SS',
+  NIFTY50: 'NSE:NIFTY', SENSEX: 'BSE:SENSEX', ASX200: 'YAHOO:^AXJO', KOSPI: 'YAHOO:^KS11',
+};
+const CHART_FX = new Set(['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'EURJPY',
+  'GBPJPY', 'EURGBP', 'USDINR', 'EURINR', 'GBPINR', 'GC1!', 'SI1!', 'XAUUSD', 'XAGUSD', 'DXY']
+  .map(symbol => `FX:${symbol}`));
+const chartPageUrl = (id) => {
+  const symbol = CHART_SYMBOLS[id] || `FX:${id}`;
+  const encoded = encodeURIComponent(symbol);
+  return /^(?:NSE|BSE|BINANCE):/i.test(symbol) || CHART_FX.has(symbol.toUpperCase())
+    ? `/chart?symbol=${encoded}&tf=${CHART_TF}`
+    : `/wickline/#s=${encoded}&tf=${CHART_TF}`;
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-id]');
+  if (el) window.open(chartPageUrl(el.dataset.id), '_blank', 'noopener');
+});
+
+// ── Live data ─────────────────────────────────────────────────────────
+function renderFeatured(id, label) {
+  const i = instruments[id], el = document.getElementById('card-' + id);
+  if (!i) return;
+  const pos = (i.high > i.low) ? Math.min(Math.max((i.price - i.low) / (i.high - i.low), 0), 1) * 100 : 50;
+  const sig = lastSignals[id];
+  el.innerHTML = `
+    <div class="d-flex justify-content-between align-items-start">
+      <div><div class="label">${esc(label)}</div><div class="muted">${esc(i.name)} · ${esc(i.tv_symbol)}</div></div>
+      ${sig ? `<span class="sigtag ${esc(sig.signal)}" title="${esc(sig.model)} @ ${fmt(sig.price, i.decimals)}">Last signal: ${esc(sig.signal)}</span>` : ''}
+    </div>
+    <div class="price mt-2">${fmt(i.price, i.decimals)}</div>
+    <div class="chg ${dir(i.change_pct)}">${pct(i.change_pct)} <span class="muted">today</span></div>
+    <div class="range"><div class="mark" style="left:${pos}%"></div></div>
+    <div class="d-flex justify-content-between ohl"><span>O ${fmt(i.open, i.decimals)}</span><span>L ${fmt(i.low, i.decimals)}</span><span>H ${fmt(i.high, i.decimals)}</span></div>
+    <div class="mt-2">${ratingBadges(i.ratings)}</div>`;
+  el.title = `Open ${i.name} in Charts`;
+}
+
+function renderSessions(s) {
+  const chips = (s.sessions || []).map(x =>
+    `<span class="session ${x.open ? 'open' : ''}" title="Local time ${esc(x.local_time)}"><span class="dot"></span>${esc(x.name)} ${esc(x.local_time)}</span>`);
+  chips.unshift(`<span class="session ${s.forex_open ? 'open' : ''}"><span class="dot"></span>FX market ${s.forex_open ? 'OPEN' : 'CLOSED (weekend)'}</span>`);
+  chips.push('<span class="session open"><span class="dot"></span>Crypto 24/7</span>');
+  document.getElementById('sessions').innerHTML = chips.join('');
+}
+
+function selectMarketCategory(category) {
+  activeMarketCategory = category;
+  document.querySelectorAll('#marketTabs [data-category]').forEach(tab => {
+    const active = tab.dataset.category === category;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  const cards = [...document.querySelectorAll('#fxGrid [data-market-category]')];
+  const visible = cards.filter(card => card.dataset.marketCategory === category);
+  cards.forEach(card => { card.hidden = card.dataset.marketCategory !== category; });
+  document.getElementById('marketEmpty').hidden = visible.length > 0;
+}
+
+document.getElementById('marketTabs').addEventListener('click', e => {
+  const tab = e.target.closest('button[data-category]');
+  if (tab) selectMarketCategory(tab.dataset.category);
+});
+
+function renderStatus(s) {
+  document.getElementById('updated').textContent = s.updated
+    ? `Updated ${new Date(s.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})} IST · TradingView data`
+    : 'Waiting for first update…';
+  const box = document.getElementById('alertBox');
+  if (s.status === 'ok' || s.status === 'loading') { box.className = 'alert d-none'; return; }
+  box.className = 'alert alert-warning py-2 small';
+  box.textContent = (s.message || 'Live data unavailable.') + (s.instruments && s.instruments.length ? ' Showing last received prices.' : '');
+}
+
+async function loadLive() {
+  try {
+    const s = await (await fetch('/api/forex/live')).json();
+    renderStatus(s);
+    renderSessions(s);
+    instruments = Object.fromEntries((s.instruments || []).map(i => [i.id, i]));
+
+    const markets = (s.instruments || []).filter(i =>
+      ['commodity', 'crypto', 'forex', 'global'].includes(i.group));
+    document.getElementById('fxGrid').innerHTML = markets.map(i => {
+      if (['XAUUSD', 'ETHUSDT'].includes(i.id)) {
+        const label = i.id === 'XAUUSD' ? 'XAUUSD · GOLD' : 'ETHUSD · CRYPTO';
+        const style = i.id === 'XAUUSD' ? 'gold' : 'eth';
+        return `<div class="feat ${style}" id="card-${esc(i.id)}" data-id="${esc(i.id)}" data-market-category="${esc(i.group)}"><div class="muted">Loading ${esc(label)}…</div></div>`;
+      }
+      const displayId = i.group === 'forex'
+        ? `${i.id.slice(0, 3)}/${i.id.slice(3)}`
+        : ({BTCUSDT: 'BTC', ETHUSDT: 'ETH', BNBUSDT: 'BNB', SOLUSDT: 'SOL', XRPUSDT: 'XRP',
+            ADAUSDT: 'ADA', DOGEUSDT: 'DOGE', AVAXUSDT: 'AVAX', DOTUSDT: 'DOT',
+            LINKUSDT: 'LINK', POLUSDT: 'POL', LTCUSDT: 'LTC'})[i.id] || i.id;
+      return `
+        <div class="fx" data-id="${esc(i.id)}" data-market-category="${esc(i.group)}" title="Open ${esc(i.name)} in Charts">
+          <div class="d-flex justify-content-between"><span class="pair">${esc(displayId)}</span><span class="${dir(i.change_pct)} small">${pct(i.change_pct)}</span></div>
+          <div class="nm">${esc(i.name)}</div>
+          <div class="px">${fmt(i.price, i.decimals)}</div>
+          <div>${ratingBadges(i.ratings)}</div>
+        </div>`;
+    }).join('');
+    renderFeatured('XAUUSD', 'XAUUSD · GOLD');
+    renderFeatured('ETHUSDT', 'ETHUSD · CRYPTO');
+    selectMarketCategory(activeMarketCategory);
+  } catch (e) {
+    renderStatus({status: 'error', message: 'Dashboard server unreachable.'});
+  }
+}
+
+async function loadSignals() {
+  try {
+    const data = await (await fetch('/api/forex/signals')).json();
+    lastSignals = {};
+    data.forEach(s => {   // newest first
+      const id = SCANNER_TO_ID[s.symbol];
+      if (id && !lastSignals[id]) lastSignals[id] = s;
+    });
+    document.getElementById('sigBody').innerHTML = data.length ? data.map(s => {
+      const id = SCANNER_TO_ID[s.symbol], d = instruments[id] ? instruments[id].decimals : 2;
+      return `<tr>
+        <td>${esc(new Date(s.time).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'}))}</td>
+        <td class="fw-semibold">${esc(s.icon || '')} ${esc(s.symbol)}</td>
+        <td><span class="badge-model ${s.model === 'BOS+FVG' ? 'bos' : 'ps'}">${esc(s.model)}</span></td>
+        <td><span class="sigtag ${esc(s.signal)}">${esc(s.signal)}</span></td>
+        <td>${fmt(s.price, d)}</td><td class="up">${fmt(s.target, d)}</td><td class="down">${fmt(s.stop_loss, d)}</td>
+        <td>${s.confidence != null ? Number(s.confidence).toFixed(0) + '%' : '—'}</td>
+        <td style="white-space:normal;max-width:280px;font-size:.72rem;color:#aaa">${esc((s.reasons || []).join(', '))}</td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="9" class="muted text-center py-4">No signals yet — scanner runs every 5 min</td></tr>';
+    renderFeatured('XAUUSD', 'XAUUSD · GOLD');
+    renderFeatured('ETHUSDT', 'ETH / USDT');
+  } catch (e) { /* signals are optional */ }
+}
+
+loadLive();
+loadSignals();
+setInterval(loadLive, REFRESH_MS);
+setInterval(loadSignals, 30000);
+</script>
+</body>
+</html>

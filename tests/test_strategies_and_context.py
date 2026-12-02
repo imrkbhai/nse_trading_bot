@@ -1,0 +1,275 @@
+import base64
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+
+from dashboard.app import create_app
+from fyers_token_manager import TokenReminder, token_expiry, token_status
+from market.context import MarketContextService, bias, cpr, parse_fii_dii
+from shared_state import state
+from storage.signal_store import SignalStore
+from strategies import pine_port, regime
+
+
+def frame(start, closes, freq="5min", spread=1.0, volume=1000.0, opens=None):
+    idx = pd.date_range(start, periods=len(closes), freq=freq)
+    c = np.asarray(closes, dtype=float)
+    o = np.asarray(opens, dtype=float) if opens is not None else np.r_[c[0], c[:-1]]
+    return pd.DataFrame({"open": o, "high": np.maximum(o, c) + spread / 2, "low": np.minimum(o, c) - spread / 2,
+                         "close": c, "volume": volume}, index=idx)
+
+
+def uptrend_with_rejection():
+    """Steady 1-minute uptrend, then one bar that dips into the EMA zone and closes back above it."""
+    base = frame("2026-11-09 09:15", 100 + np.arange(90) * 1.0, freq="1min", spread=2.0)
+    res = pine_port.vwap_ema_rejection(base)
+    hi = float(max(res["ema_fast"].iloc[-1], res["ema_slow"].iloc[-1]))
+    a = float(res["atr"].iloc[-1])
+    o, c = hi + 0.1, hi + 0.1 + 0.6 * a
+    bar = pd.DataFrame({"open": [o], "high": [c + 0.05], "low": [o - 0.9 * a], "close": [c], "volume": [1000.0]},
+                       index=[base.index[-1] + pd.Timedelta(minutes=1)])
+    return pd.concat([base, bar])
+
+
+class PinePortTests(unittest.TestCase):
+    def test_indicators_match_pine_definitions(self):
+        df = frame("2026-11-09 09:15", 100 + np.arange(50) * 0.5)
+        tr = pine_port.true_range(df)
+        self.assertAlmostEqual(pine_port.atr(df, 14).iloc[0], tr.iloc[0])
+        plus, minus, adx = pine_port.dmi(df, 14)
+        self.assertGreater(plus.iloc[-1], minus.iloc[-1])
+        self.assertGreater(adx.iloc[-1], 25)
+        vw = pine_port.session_vwap(df)
+        self.assertAlmostEqual(vw.iloc[0], (df["high"] + df["low"] + df["close"]).iloc[0] / 3)
+        two_days = pd.concat([df, frame("2026-11-10 09:15", [500.0] * 3)])
+        self.assertAlmostEqual(pine_port.session_vwap(two_days).iloc[-3], 500.0)  # re-anchored daily
+
+    def test_vwap_ema_rejection_fires_on_wick_into_zone(self):
+        df = uptrend_with_rejection()
+        res = pine_port.vwap_ema_rejection(df)
+        self.assertTrue(res["buy"].iloc[-1])
+        self.assertFalse(res["sell"].any())
+        self.assertGreaterEqual(res["buy_conf"].iloc[-1], 60)
+        sigs = pine_port.generate(df, "vwap_ema", rr=2.0)
+        last = sigs[-1]
+        self.assertEqual(last.side, "BUY")
+        self.assertLess(last.stop, df["low"].iloc[-1])
+        self.assertAlmostEqual(last.target - last.entry, 2 * (last.entry - last.stop), places=1)
+
+    def test_cooldown_and_no_signal_without_volume_trend(self):
+        flat = frame("2026-11-09 09:15", [100.0] * 80, freq="1min")
+        self.assertFalse(pine_port.vwap_ema_rejection(flat)[["buy", "sell"]].any().any())
+
+    def test_orb_one_signal_per_side_per_day(self):
+        closes = [102, 101, 103] + [104, 106, 107, 105, 99, 98, 106]
+        df = frame("2026-11-09 09:15", closes, spread=1.0)
+        res = pine_port.orb_breakouts(df, minutes=15, with_trend=False)
+        self.assertEqual(res.index[res["buy"]].tolist(), [df.index[3]])     # first close > ORB high (103.5)
+        self.assertEqual(res.index[res["sell"]].tolist(), [df.index[7]])    # first close < ORB low (100.5)
+        self.assertEqual(res["orb_high"].iloc[0], df["high"].iloc[:3].max())
+
+    def test_value_area(self):
+        df = frame("2026-11-09 09:15", [100, 100, 100, 100, 110], spread=0.0)
+        df["volume"] = [5000, 5000, 5000, 5000, 10]
+        va = pine_port.value_area(df, rows=20)
+        self.assertLess(abs(va["poc"] - 100), 1.0)
+        self.assertLessEqual(va["val"], 100)
+        self.assertIsNone(pine_port.value_area(df.assign(volume=0)))
+
+    def test_latest_signals_ignore_unfinished_bar(self):
+        df = uptrend_with_rejection()
+        last_close = df.index[-1] + timedelta(minutes=1)
+        self.assertTrue(pine_port.latest_signals(df, ["vwap_ema"], last_close))
+        self.assertEqual(pine_port.latest_signals(df, ["vwap_ema"], last_close - timedelta(seconds=30)), [])
+
+
+class RegimeTests(unittest.TestCase):
+    def test_classify_and_apply(self):
+        up = frame("2026-11-09 09:15", 100 + np.arange(80) * 0.8)
+        reg = regime.classify(up, vix=22)
+        self.assertEqual(reg["name"], "trend_up")
+        self.assertTrue(reg["volatile"])
+        chop = frame("2026-11-09 09:15", 100 + 2 * np.sin(np.arange(120) * 2 * np.pi / 8), spread=1.5)
+        self.assertEqual(regime.classify(chop)["name"], "range")
+
+        reasons = []
+        self.assertEqual(regime.apply("tag", "BUY", 80, reasons, reg), 80)
+        self.assertIn("Trending up", reasons[0])
+        reasons = []
+        self.assertEqual(regime.apply("tag", "SELL", 80, reasons, reg), 70)
+        self.assertIsNone(regime.apply("block", "SELL", 80, [], reg))
+        self.assertEqual(regime.apply("off", "SELL", 80, [], reg), 80)
+        self.assertIsNone(regime.classify(up.iloc[:20]))
+
+
+def fake_jwt(exp: datetime) -> str:
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+    return f"{enc({'alg': 'HS256'})}.{enc({'exp': int(exp.timestamp())})}.sig"
+
+
+class TokenTests(unittest.TestCase):
+    def test_expiry_and_reminder_dedupe(self):
+        now = datetime(2026, 11, 9, 3, 0, tzinfo=timezone.utc)
+        tok = fake_jwt(now + timedelta(hours=5))
+        self.assertEqual(token_expiry("APPID:" + tok), now + timedelta(hours=5))
+        self.assertIsNone(token_expiry("not-a-jwt"))
+        self.assertEqual(token_status(tok, now)["hours_left"], 5.0)
+
+        sent = []
+        rem = TokenReminder(sent.append, lambda: tok, warn_hours=12)
+        self.assertIn("expires", rem.check(now))
+        self.assertIsNone(rem.check(now))  # same token + reason: no repeat
+        expired = fake_jwt(now - timedelta(minutes=1))
+        rem.get_token = lambda: expired
+        self.assertIn("EXPIRED", rem.check(now))
+        fresh = fake_jwt(now + timedelta(hours=20))
+        rem.get_token = lambda: fresh
+        rem.validate = lambda t: False
+        self.assertIn("rejected", rem.check(now))
+        self.assertEqual(len(sent), 3)
+
+
+class FakeChain:
+    def chain(self, expiry, window):
+        return {"spot": {"ltp": 24400.0}, "atm": 24400, "pcr": 1.3, "max_pain": 24300, "vix": 14.2,
+                "vix_chg_pct": -2.0, "call_oi_chg_lakh": 3.0, "put_oi_chg_lakh": 9.0,
+                "rows": [{"strike": 24300, "ce": {"oi_lakh": 10}, "pe": {"oi_lakh": 60}},
+                         {"strike": 24500, "ce": {"oi_lakh": 80}, "pe": {"oi_lakh": 5}}]}
+
+
+class FakeOpenBB:
+    def market_context(self):
+                         return {"provider": "OpenBB", "macro": {"DGS10": {"value": 4.0}}, "indexes": {}, "errors": {}}
+
+
+class FakeClient:
+    def get_ohlcv(self, symbol, interval, days):
+        prev = frame("2026-11-06 09:15", 24000 + np.arange(75) * 4.0)
+        today = frame("2026-11-09 09:15", 24350 + np.arange(20) * 3.0)
+        df = pd.concat([prev, today])
+        df.index = df.index - pd.Timedelta(hours=5, minutes=30)
+        return df
+
+
+class ContextTests(unittest.TestCase):
+    def test_cpr_parse_and_bias(self):
+        p = cpr(110, 90, 105)
+        self.assertEqual(p["pivot"], 101.67)
+        self.assertEqual((p["bc"], p["tc"]), (100.0, 103.33))
+        rows = parse_fii_dii([{"category": "FII/FPI *", "date": "06-Nov-2026", "buyValue": "12,000.5",
+                               "sellValue": "10,000", "netValue": "2,000.5"},
+                              {"category": "DII **", "netValue": "-300"}, {"category": "", "netValue": "1"}])
+        self.assertEqual([(r["category"], r["net"]) for r in rows], [("FII", 2000.5), ("DII", -300.0)])
+        b = bias({"options": {"pcr": 1.3, "spot": 24400, "max_pain": 24300}, "fii_dii": rows,
+                  "nifty": {"regime": {"name": "trend_up", "label": "Trending up", "adx": 30}}})
+        self.assertEqual(b["score"], 3)
+        self.assertEqual(b["label"], "Bullish tilt")
+
+    def test_service_snapshot_with_failing_fii(self):
+        def boom():
+            raise ConnectionError("blocked")
+        svc = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=boom)
+        ctx = svc.snapshot()
+        self.assertEqual((ctx["options"]["put_wall"], ctx["options"]["call_wall"]), (24300, 24500))
+        self.assertIn("fii_dii", ctx["errors"])
+        self.assertIn("regime", ctx["nifty"])
+        self.assertIs(svc.snapshot(), ctx)  # cached
+
+    def test_openbb_context_is_included_without_changing_bias(self):
+        svc = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=lambda: [],
+                                   openbb_provider=FakeOpenBB())
+        ctx = svc.snapshot()
+        self.assertEqual(ctx["openbb"]["macro"]["DGS10"]["value"], 4.0)
+        self.assertEqual(ctx["bias"], bias({
+            "options": ctx["options"], "fii_dii": ctx["fii_dii"], "nifty": ctx["nifty"]
+        }))
+
+
+class ScannerIntegrationTests(unittest.TestCase):
+    def _scanner(self, mode, strategies):
+        from types import SimpleNamespace
+        from scanner import NSEScanner
+
+        raw = uptrend_with_rejection()
+        raw = pd.concat([frame(raw.index[0] - pd.Timedelta(minutes=60), 40 + np.arange(60) * 1.0, freq="1min"), raw])
+        raw.index = raw.index - pd.Timedelta(hours=5, minutes=30)
+        sc = NSEScanner.__new__(NSEScanner)
+        sc.config = SimpleNamespace(REGIME_FILTER=mode, REGIME_ADX_TREND=22, REGIME_ADX_RANGE=18, REGIME_VIX_HIGH=20,
+                                    PINE_RR=2.0, PINE_ORB_MINUTES=15)
+        sc.client = SimpleNamespace(get_ohlcv=lambda *a, **k: raw)
+        sc.engine = SimpleNamespace(analyze=lambda *a, **k: None)
+        sc._pine_strategies = strategies
+        return sc
+
+    def test_pine_signal_is_published_and_tagged_with_regime(self):
+        import scanner as scanner_mod
+        last_close = (uptrend_with_rejection().index[-1] + pd.Timedelta(minutes=1)).to_pydatetime()
+        orig = scanner_mod.datetime
+
+        class FrozenNow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return last_close.replace(tzinfo=tz) if tz else last_close
+        scanner_mod.datetime = FrozenNow
+        try:
+            sigs = self._scanner("tag", ["vwap_ema"])._scan_symbol("TEST")
+            self.assertEqual([s.signal for s in sigs], ["BUY"])
+            self.assertTrue(any(r.startswith("Regime: Trending up") for r in sigs[0].reasons))
+            self.assertEqual(self._scanner("off", [])._scan_symbol("TEST"), [])
+        finally:
+            scanner_mod.datetime = orig
+
+    def test_block_mode_drops_counter_trend(self):
+        from signals.signal_engine import Signal
+        sc = self._scanner("block", [])
+        df = pine_port.to_ist_naive(sc.client.get_ohlcv())
+        sell = Signal(symbol="T", signal="SELL", confidence=80, price=1, atr_value=0, stop_loss=2, target=0)
+        buy = Signal(symbol="T", signal="BUY", confidence=80, price=1, atr_value=0, stop_loss=0, target=2)
+        self.assertEqual([s.signal for s in sc._apply_regime([sell, buy], df)], ["BUY"])
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SignalStore(":memory:")
+        self.prev = state.store
+        state.attach_store(self.store)
+        self.store.add({"time": "2026-11-09T10:00:00", "symbol": "TCS", "signal": "BUY", "price": 100,
+                        "target": 110, "stop_loss": 95, "confidence": 80, "reasons": ["x"]})
+
+        def candles(symbol, since):
+            return frame("2026-11-09 09:15", [100, 101, 102])
+
+        ctx = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=lambda: [])
+        self.client = create_app(india_market=object(), global_market=object(), store=self.store,
+                                 dashboard_token="", webhook_secret="", market_context=ctx, candle_fetch=candles,
+                                 ).test_client()
+
+    def tearDown(self):
+        state.store = self.prev
+
+    def test_context_and_signal_detail(self):
+        ctx = self.client.get("/api/market/context").get_json()
+        self.assertEqual(ctx["options"]["pcr"], 1.3)
+        sid = self.store.query()[0]["id"]
+        d = self.client.get(f"/api/signals/{sid}").get_json()
+        self.assertEqual(d["signal"]["symbol"], "TCS")
+        self.assertEqual(len(d["candles"]), 3)
+        self.assertEqual(d["candles"][0]["time"], int(datetime(2026, 11, 9, 9, 15, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(self.client.get("/api/signals/9999").status_code, 404)
+
+    def test_new_pages_render(self):
+        self.assertEqual(self.client.get("/backtests").status_code, 404)
+        self.assertEqual(self.client.post("/api/backtest/run").status_code, 404)
+        self.assertEqual(self.client.get("/api/backtest/reports").status_code, 404)
+        for path in ("/market", "/"):
+            html = self.client.get(path).get_data(as_text=True)
+            self.assertNotIn('href="/backtests"', html, path)
+        self.assertIn('id="mcRoot"', self.client.get("/market").get_data(as_text=True))
+        self.assertIn("openSignal", self.client.get("/").get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

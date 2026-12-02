@@ -1,0 +1,31 @@
+//@version=6
+indicator("Opening Range", overlay=true)
+
+orMinutes = input.int(15, "Opening range (minutes)", minval=1)
+
+// A new trading day starts when the calendar day changes in the symbol's timezone.
+newDay = dayofmonth != dayofmonth[1]
+
+var float orHigh = na
+var float orLow  = na
+var int   orEnd  = na
+
+if newDay
+    orHigh := high
+    orLow  := low
+    orEnd  := time + orMinutes * 60 * 1000
+else if time < orEnd
+    orHigh := math.max(orHigh, high)
+    orLow  := math.min(orLow, low)
+
+plot(newDay ? na : orHigh, "OR High", color.green, 2, plot.style_linebr)
+plot(newDay ? na : orLow, "OR Low", color.red, 2, plot.style_linebr)
+plot(newDay ? na : (orHigh + orLow) / 2, "OR Mid", color.gray, 1, plot.style_linebr)
+
+breakUp   = time >= orEnd and ta.crossover(close, orHigh)
+breakDown = time >= orEnd and ta.crossunder(close, orLow)
+plotshape(breakUp, "Break above", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(breakDown, "Break below", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+alertcondition(breakUp, "Opening range breakout", "Close broke above the opening range high")
+alertcondition(breakDown, "Opening range breakdown", "Close broke below the opening range low")

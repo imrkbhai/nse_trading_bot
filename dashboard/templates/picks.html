@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intraday Picks</title>
+<style>
+  :root { --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+          --green: #3fb950; --red: #f85149; --amber: #d29922; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; }
+  .wrap { padding: 14px 18px 30px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .top h1 { font-size: 1.25rem; margin: 0; }
+  .live { font-size: .8rem; color: var(--muted); display: flex; gap: 12px; align-items: center; }
+  .pill { font-weight: 600; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border); }
+  .pill.on { color: var(--green); border-color: rgba(63,185,80,.5); background: rgba(63,185,80,.1); }
+  .msg { font-size: .8rem; color: var(--amber); margin-bottom: 10px; }
+  .cols { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); }
+  .section { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin: 8px 0; }
+  .section b { margin-left: 6px; }
+  .pick { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+  .pick.go { border-left: 4px solid var(--c); }
+  .row1 { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .sym { font-weight: 700; } .nm { color: var(--muted); font-size: .78rem; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sig { font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+  .sig.BUY { background: rgba(63,185,80,.15); color: var(--green); } .sig.SELL { background: rgba(248,81,73,.15); color: var(--red); }
+  .sig.WATCH { background: rgba(210,153,34,.12); color: var(--amber); }
+  .score { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+  .meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: .78rem; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .meta b { color: var(--text); font-weight: 600; }
+  ul { margin: 6px 0 0; padding-left: 18px; font-size: .78rem; }
+  li.ok { color: #9be9a8; } li.bad { color: #ffa198; }
+  .note { font-size: .74rem; color: var(--muted); margin-top: 16px; line-height: 1.5; }
+  .empty { color: var(--muted); padding: 20px 0; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<div class="wrap">
+  <div class="top">
+    <h1>🎯 Intraday Picks</h1>
+    <div class="live"><span id="count"></span><span class="pill" id="livePill">—</span><span id="updated">Loading…</span></div>
+  </div>
+  <div class="msg" id="msg" hidden></div>
+  <div class="cols">
+    <div><div class="section" style="color:var(--green)">Long setups<b id="nL"></b></div><div id="longs" class="empty">Loading…</div></div>
+    <div><div class="section" style="color:var(--red)">Short setups<b id="nS"></b></div><div id="shorts" class="empty">Loading…</div></div>
+  </div>
+  <div class="note">Score 0–100 (method adapted from daily_stock_analysis): daily trend MA5/10/20 30 · distance from MA5 20 (no chasing beyond 5%) ·
+    volume pace 15 · MA5/MA10 support 10 · MACD 15 · RSI 10. <b>BUY/SELL</b> = score ≥ 70, daily trend on your side and price on the right side of
+    5-min VWAP and EMA 20; otherwise <b>WATCH</b>. Stop = 5-min VWAP or 0.35 × daily ATR (further of the two), target = 2R.
+    Universe: every NSE sector-index stock with ≥ ₹20 cr average daily turnover. Data: TradingView. Signals only — no orders are placed.</div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const num = (v, d = 2) => v == null ? '—' : (+v).toLocaleString('en-IN', {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = v => `${v > 0 ? '+' : ''}${(+v).toFixed(2)}%`;
+
+function card(p) {
+  const c = p.side === 'LONG' ? 'var(--green)' : 'var(--red)';
+  const sc = p.score >= 70 ? c : p.score >= 60 ? 'var(--amber)' : 'var(--muted)';
+  return `<div class="pick ${p.signal !== 'WATCH' ? 'go' : ''}" style="--c:${c}">
+    <div class="row1" data-symbol="${esc(p.symbol)}" title="Open 5-min chart">
+      <span class="sym">${esc(p.symbol)}</span><span class="nm">${esc(p.name)}</span>
+      <span class="sig ${esc(p.signal)}">${esc(p.signal)}</span><span class="score" style="color:${sc}">${p.score}</span></div>
+    <div class="meta"><span>₹<b>${num(p.price)}</b> <span style="color:${p.change_pct >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(p.change_pct)}</span></span>
+      <span>Entry <b>${num(p.entry)}</b></span><span>SL <b style="color:var(--red)">${num(p.stop)}</b></span>
+      <span>Target <b style="color:var(--green)">${num(p.target)}</b></span>
+      <span>Trend <b>${esc(p.trend)}</b></span><span>vs MA5 <b>${pct(p.bias_ma5)}</b></span><span>Vol pace <b>${num(p.volume_pace, 1)}×</b></span></div>
+    <ul>${p.reasons.map(r => `<li class="ok">${esc(r)}</li>`).join('')}${p.risks.map(r => `<li class="bad">${esc(r)}</li>`).join('')}</ul>
+  </div>`;
+}
+
+function fill(id, list) {
+  const el = document.getElementById(id);
+  el.className = list.length ? '' : 'empty';
+  el.innerHTML = list.length ? list.map(card).join('') : 'No setups scoring 60+ right now';
+}
+
+document.querySelector('.cols').addEventListener('click', e => {
+  const r = e.target.closest('.row1');
+  if (r) window.open(`/chart?symbol=${encodeURIComponent('NSE:' + r.dataset.symbol)}&tf=5`, '_blank', 'noopener');
+});
+
+async function load() {
+  let open = false;
+  try {
+    const d = await (await fetch('/api/market/picks')).json();
+    open = !!d.market_open;
+    const pill = document.getElementById('livePill');
+    pill.className = 'pill' + (open ? ' on' : '');
+    pill.textContent = open ? 'LIVE' : 'Market closed';
+    document.getElementById('updated').textContent = d.updated
+      ? 'Updated: ' + new Date(d.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST' : '';
+    document.getElementById('count').textContent = d.scanned ? `${d.scanned} stocks scanned · ${d.signals} signals` : '';
+    const msg = document.getElementById('msg');
+    msg.hidden = !d.message; msg.textContent = d.message || '';
+    fill('longs', d.longs || []); fill('shorts', d.shorts || []);
+    document.getElementById('nL').textContent = (d.longs || []).length;
+    document.getElementById('nS').textContent = (d.shorts || []).length;
+  } catch (err) {
+    document.getElementById('updated').textContent = 'Update failed — retrying';
+  }
+  setTimeout(load, open ? 60000 : 300000);
+}
+load();
+</script>
+</body>
+</html>

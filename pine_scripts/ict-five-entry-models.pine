@@ -1,0 +1,242 @@
+//@version=6
+indicator("ICT 5 Entry Models (Long)", shorttitle="ICT 5 Models", overlay=true, max_labels_count=300)
+
+gSetup = "Setup"
+swingBars = input.int(2, "Confirmed swing bars", minval=1, maxval=10, group=gSetup)
+setupBars = input.int(20, "Bars allowed from setup to entry", minval=3, maxval=100, group=gSetup)
+blockLookback = input.int(12, "Breaker candle search bars", minval=2, maxval=50, group=gSetup)
+showZones = input.bool(true, "Show active zones", group=gSetup)
+showSweepStop = input.bool(true, "Show sell-side sweep low", group=gSetup)
+
+gModels = "Entry models"
+showClassic = input.bool(true, "1. Classic FVG", group=gModels)
+showBpr = input.bool(true, "2. Balanced Price Range", group=gModels)
+showIfvg = input.bool(true, "3. Inversion FVG", group=gModels)
+showBreaker = input.bool(true, "4. Breaker Block", group=gModels)
+showUnicorn = input.bool(true, "5. Unicorn", group=gModels)
+
+gSmt = "SMT divergence"
+comparisonSymbol = input.symbol("NSE:BANKNIFTY", "Correlated comparison symbol", group=gSmt)
+smtSyncBars = input.int(5, "Maximum pivot-time difference", minval=0, maxval=30, group=gSmt)
+
+f_last_up_block(int startOffset, int barsToCheck) =>
+    float blockTop = na
+    float blockBottom = na
+    for offset = startOffset to startOffset + barsToCheck - 1
+        if na(blockTop) and close[offset] > open[offset]
+            blockTop := high[offset]
+            blockBottom := low[offset]
+    [blockTop, blockBottom]
+
+confirmedHigh = ta.pivothigh(high, swingBars, swingBars)
+confirmedLow = ta.pivotlow(low, swingBars, swingBars)
+comparisonLow = request.security(comparisonSymbol, timeframe.period, low, lookahead=barmerge.lookahead_off)
+comparisonPivotLow = ta.pivotlow(comparisonLow, swingBars, swingBars)
+
+var float lastSwingHigh = na
+var float lastSwingLow = na
+var float lastComparisonLow = na
+var float previousComparisonLow = na
+var int lastComparisonLowBar = na
+var int bullSmtBar = na
+var float bullBreakerTop = na
+var float bullBreakerBottom = na
+var float unicornBreakerTop = na
+var float unicornBreakerBottom = na
+
+var int bullSweepBar = na
+var float bullSweepLow = na
+var int bullMssSweepBar = na
+var int bullMssSmtBar = na
+var float lastBearGapTop = na
+var float lastBearGapBottom = na
+var int lastBearGapBar = na
+
+var bool classicPending = false
+var float classicTop = na
+var float classicBottom = na
+var int classicBar = na
+var bool bprPending = false
+var float bprTop = na
+var float bprBottom = na
+var int bprBar = na
+var bool ifvgPending = false
+var float ifvgTop = na
+var float ifvgBottom = na
+var int ifvgBar = na
+var bool breakerPending = false
+var float breakerTop = na
+var float breakerBottom = na
+var int breakerBar = na
+var bool unicornPending = false
+var float unicornTop = na
+var float unicornBottom = na
+var int unicornBar = na
+
+if not na(comparisonPivotLow)
+    previousComparisonLow := lastComparisonLow
+    lastComparisonLow := comparisonPivotLow
+    lastComparisonLowBar := bar_index - swingBars
+
+bullSmtEvent = barstate.isconfirmed and not na(confirmedLow) and not na(lastSwingLow) and
+     confirmedLow < lastSwingLow and not na(previousComparisonLow) and not na(lastComparisonLow) and
+     lastComparisonLow >= previousComparisonLow and
+     math.abs((bar_index - swingBars) - lastComparisonLowBar) <= smtSyncBars
+
+if bullSmtEvent
+    bullSmtBar := bar_index
+    bullMssSmtBar := na
+    ifvgPending := false
+    breakerPending := false
+    [candidateTop, candidateBottom] = f_last_up_block(swingBars + 1, blockLookback)
+    bullBreakerTop := candidateTop
+    bullBreakerBottom := candidateBottom
+
+if not na(confirmedHigh)
+    lastSwingHigh := confirmedHigh
+if not na(confirmedLow)
+    lastSwingLow := confirmedLow
+
+bullSweepEvent = barstate.isconfirmed and not na(lastSwingLow) and low < lastSwingLow and close > lastSwingLow
+if bullSweepEvent
+    bullSweepBar := bar_index
+    bullSweepLow := low
+    bullMssSweepBar := na
+    classicPending := false
+    bprPending := false
+    unicornPending := false
+    [sweepBlockTop, sweepBlockBottom] = f_last_up_block(1, blockLookback)
+    unicornBreakerTop := sweepBlockTop
+    unicornBreakerBottom := sweepBlockBottom
+
+bullStructureBreak = barstate.isconfirmed and not na(lastSwingHigh) and not na(close[1]) and
+     close > lastSwingHigh and close[1] <= lastSwingHigh
+bullMssAfterSweep = bullStructureBreak and not na(bullSweepBar) and
+     bar_index > bullSweepBar and bar_index - bullSweepBar <= setupBars
+bullMssAfterSmt = bullStructureBreak and not na(bullSmtBar) and
+     bar_index > bullSmtBar and bar_index - bullSmtBar <= setupBars
+if bullMssAfterSweep
+    bullMssSweepBar := bar_index
+if bullMssAfterSmt
+    bullMssSmtBar := bar_index
+
+bullFvgCreated = barstate.isconfirmed and bar_index >= 2 and high[2] < low and close[1] > open[1]
+bearFvgCreated = barstate.isconfirmed and bar_index >= 2 and low[2] > high and close[1] < open[1]
+bullFvgBottom = high[2]
+bullFvgTop = low
+bullSetupFresh = not na(bullSweepBar) and not na(bullMssSweepBar) and
+     bullMssSweepBar >= bullSweepBar and bar_index - bullMssSweepBar <= setupBars
+bullSmtFresh = not na(bullSmtBar) and bar_index - bullSmtBar <= setupBars
+
+if showClassic and bullFvgCreated and bullSetupFresh
+    classicPending := true
+    classicTop := bullFvgTop
+    classicBottom := bullFvgBottom
+    classicBar := bar_index
+
+if showBpr and bullFvgCreated and bullSetupFresh and not na(lastBearGapBar) and
+     bar_index > lastBearGapBar and bar_index - lastBearGapBar <= setupBars
+    float overlapBottom = math.max(bullFvgBottom, lastBearGapBottom)
+    float overlapTop = math.min(bullFvgTop, lastBearGapTop)
+    if overlapTop > overlapBottom
+        bprPending := true
+        bprTop := overlapTop
+        bprBottom := overlapBottom
+        bprBar := bar_index
+
+if showIfvg and bullMssAfterSmt and bullSmtFresh and not na(lastBearGapBar) and
+     bar_index - lastBearGapBar <= setupBars and close > lastBearGapTop and close[1] <= lastBearGapTop
+    ifvgPending := true
+    ifvgTop := lastBearGapTop
+    ifvgBottom := lastBearGapBottom
+    ifvgBar := bar_index
+
+if showBreaker and bullMssAfterSmt and bullSmtFresh and not na(bullBreakerTop) and
+     not na(bullBreakerBottom)
+    breakerPending := true
+    breakerTop := bullBreakerTop
+    breakerBottom := bullBreakerBottom
+    breakerBar := bar_index
+
+if showUnicorn and bullFvgCreated and bullSetupFresh and not na(unicornBreakerTop) and
+     not na(unicornBreakerBottom)
+    float unicornOverlapBottom = math.max(bullFvgBottom, unicornBreakerBottom)
+    float unicornOverlapTop = math.min(bullFvgTop, unicornBreakerTop)
+    if unicornOverlapTop > unicornOverlapBottom
+        unicornPending := true
+        unicornTop := unicornOverlapTop
+        unicornBottom := unicornOverlapBottom
+        unicornBar := bar_index
+
+if bearFvgCreated
+    lastBearGapTop := low[2]
+    lastBearGapBottom := high
+    lastBearGapBar := bar_index
+
+classicLong = showClassic and barstate.isconfirmed and classicPending and not na(classicBar) and
+     bar_index > classicBar and low <= classicTop and high >= classicBottom and close >= classicBottom
+bprLong = showBpr and barstate.isconfirmed and bprPending and not na(bprBar) and
+     bar_index > bprBar and low <= bprTop and high >= bprBottom and close >= bprBottom
+ifvgLong = showIfvg and barstate.isconfirmed and ifvgPending and not na(ifvgBar) and
+     bar_index > ifvgBar and low <= ifvgTop and high >= ifvgBottom and close >= ifvgBottom
+breakerLong = showBreaker and barstate.isconfirmed and breakerPending and not na(breakerBar) and
+     bar_index > breakerBar and low <= breakerTop and high >= breakerBottom and close >= breakerBottom
+unicornLong = showUnicorn and barstate.isconfirmed and unicornPending and not na(unicornBar) and
+     bar_index > unicornBar and low <= unicornTop and high >= unicornBottom and close >= unicornBottom
+
+if classicLong
+    classicPending := false
+if bprLong
+    bprPending := false
+if ifvgLong
+    ifvgPending := false
+if breakerLong
+    breakerPending := false
+if unicornLong
+    unicornPending := false
+
+if classicPending and not na(classicBar) and bar_index - classicBar > setupBars
+    classicPending := false
+if bprPending and not na(bprBar) and bar_index - bprBar > setupBars
+    bprPending := false
+if ifvgPending and not na(ifvgBar) and bar_index - ifvgBar > setupBars
+    ifvgPending := false
+if breakerPending and not na(breakerBar) and bar_index - breakerBar > setupBars
+    breakerPending := false
+if unicornPending and not na(unicornBar) and bar_index - unicornBar > setupBars
+    unicornPending := false
+
+pClassicTop = plot(showZones and classicPending ? classicTop : na, "Classic FVG top", color=color.teal, style=plot.style_linebr)
+pClassicBottom = plot(showZones and classicPending ? classicBottom : na, "Classic FVG bottom", color=color.teal, style=plot.style_linebr)
+fill(pClassicTop, pClassicBottom, color=color.new(color.teal, 88), title="Classic FVG zone")
+pBprTop = plot(showZones and bprPending ? bprTop : na, "BPR top", color=color.blue, style=plot.style_linebr)
+pBprBottom = plot(showZones and bprPending ? bprBottom : na, "BPR bottom", color=color.blue, style=plot.style_linebr)
+fill(pBprTop, pBprBottom, color=color.new(color.blue, 88), title="BPR zone")
+pIfvgTop = plot(showZones and ifvgPending ? ifvgTop : na, "IFVG top", color=color.orange, style=plot.style_linebr)
+pIfvgBottom = plot(showZones and ifvgPending ? ifvgBottom : na, "IFVG bottom", color=color.orange, style=plot.style_linebr)
+fill(pIfvgTop, pIfvgBottom, color=color.new(color.orange, 88), title="IFVG zone")
+pBreakerTop = plot(showZones and breakerPending ? breakerTop : na, "Breaker top", color=color.purple, style=plot.style_linebr)
+pBreakerBottom = plot(showZones and breakerPending ? breakerBottom : na, "Breaker bottom", color=color.purple, style=plot.style_linebr)
+fill(pBreakerTop, pBreakerBottom, color=color.new(color.purple, 88), title="Breaker zone")
+pUnicornTop = plot(showZones and unicornPending ? unicornTop : na, "Unicorn top", color=color.fuchsia, style=plot.style_linebr)
+pUnicornBottom = plot(showZones and unicornPending ? unicornBottom : na, "Unicorn bottom", color=color.fuchsia, style=plot.style_linebr)
+fill(pUnicornTop, pUnicornBottom, color=color.new(color.fuchsia, 84), title="Unicorn overlap")
+plot(showSweepStop and not na(bullSweepBar) and bar_index - bullSweepBar <= setupBars ? bullSweepLow : na,
+     "Sell-side sweep low (stop reference)", color=color.red, linewidth=1, style=plot.style_linebr)
+
+plotshape(classicLong, title="Classic FVG long", style=shape.labelup, location=location.belowbar,
+     color=color.teal, text="FVG", textcolor=color.white, size=size.tiny)
+plotshape(bprLong, title="BPR long", style=shape.labelup, location=location.belowbar,
+     color=color.blue, text="BPR", textcolor=color.white, size=size.tiny)
+plotshape(ifvgLong, title="IFVG long", style=shape.labelup, location=location.belowbar,
+     color=color.orange, text="IFVG", textcolor=color.black, size=size.tiny)
+plotshape(breakerLong, title="Breaker long", style=shape.labelup, location=location.belowbar,
+     color=color.purple, text="BRK", textcolor=color.white, size=size.tiny)
+plotshape(unicornLong, title="Unicorn long", style=shape.labelup, location=location.belowbar,
+     color=color.fuchsia, text="UNICORN", textcolor=color.white, size=size.tiny)
+
+alertcondition(classicLong, "Classic FVG long", "ICT Classic FVG long retest on {{ticker}} {{interval}}")
+alertcondition(bprLong, "BPR long", "ICT BPR long retest on {{ticker}} {{interval}}")
+alertcondition(ifvgLong, "IFVG long", "ICT IFVG long retest on {{ticker}} {{interval}}")
+alertcondition(breakerLong, "Breaker long", "ICT Breaker long retest on {{ticker}} {{interval}}")
+alertcondition(unicornLong, "Unicorn long", "ICT Unicorn long retest on {{ticker}} {{interval}}")

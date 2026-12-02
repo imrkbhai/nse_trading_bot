@@ -1,0 +1,5 @@
+# Optional OpenBB V5 data providers. Install in addition to requirements.txt.
+openbb-core>=5.0,<6.0
+openbb-fred>=5.0,<6.0
+openbb-nasdaq>=5.0,<6.0
+openbb-sec>=5.0,<6.0

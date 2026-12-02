@@ -1,0 +1,981 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// Based on "CandelaCharts - HTF Volume Footprint" © CandelaCharts
+// Enhanced fork: estimated-delta clarity, safer drawing budgets, cached profiles,
+// stacked imbalance zones, prior-period POC/VAH/VAL levels and alerts.
+
+//@version=6
+indicator("HTF Volume Footprint Pro", shorttitle = "HTF Footprint Pro", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 5000)
+
+const int MAX_OBJECTS     = 495
+const int MAX_FUTURE_BARS = 495
+
+// # ========================================================================= #
+// # |   Colors   | #
+// # ========================================================================= #
+
+colors_white      = color.white
+colors_black      = color.black
+colors_purple     = color.purple
+colors_red        = color.red
+colors_gray       = color.gray
+colors_blue       = color.blue
+colors_orange     = color.orange
+colors_green      = color.green
+colors_teal       = color.teal
+colors_aqua       = color.aqua
+colors_yellow     = color.yellow
+colors_navy       = color.navy
+colors_brown      = #C69C6D
+colors_pink       = #FF69B4
+colors_cyan       = #00BCD4
+color_transparent = #ffffff00
+
+// # ========================================================================= #
+// # |   Inputs   | #
+// # ========================================================================= #
+
+general_font       = input.string("Monospace", "Text                        ", inline = "1.0", options = ["Default", "Monospace"], group = "General")
+general_text       = input.string("Tiny", "", inline = "1.0", options = ["Tiny", "Small", "Normal", "Large", "Huge", "Auto"], group = "General", tooltip = "Customize global text size")
+general_brand_show = input.bool(false, "Hide Brand", group = "General")
+
+hvf_fp_scale_mode      = input.string("Square Root", "Volume Scaling      ", options = ["Square Root", "Logarithmic", "Linear"], group = "Footprint", tooltip = "Square Root keeps low-volume rows readable next to the POC. Linear uses raw proportions.")
+hvf_fp_num_mode        = input.string("Significant Only (> Avg)", "Number Display     ", options = ["All Rows", "Significant Only (> Avg)", "POC Only", "Imbalances Only"], group = "Footprint")
+hvf_fp_show_numbers    = input.bool(true, "Show Volume Numbers", group = "Footprint", tooltip = "Shows estimated Sell x Buy volume on each row.")
+hvf_fp_compact_num     = input.bool(true, "Abbreviate Large (K/M)", group = "Footprint")
+hvf_fp_highlight_poc   = input.bool(true, "Highlight High Volume Node (POC)", group = "Footprint")
+hvf_fp_gradient        = input.bool(true, "Volume Gradient", group = "Footprint")
+hvf_dim_outside_va     = input.bool(true, "Dim Rows Outside Value Area", group = "Footprint", tooltip = "Fades rows outside the 70% value area so the accepted price zone stands out.")
+hvf_show_stats         = input.bool(true, "Show Delta / Volume Stats", group = "Footprint", tooltip = "Shows estimated delta (buy - sell) and total volume under each projected candle.")
+hvf_anchor_ny_midnight = input.bool(false, "Anchor to NY Midnight", group = "Footprint", tooltip = "Anchors HTF periods to 00:00 New York. Keep OFF for NSE so periods follow the exchange session.")
+
+hvf_split_mode = input.string("Close Location", "Buy/Sell Split      ", options = ["Close Location", "Candle Direction", "Tick Rule"], group = "Volume Estimation", tooltip = "TradingView has no aggressor (bid/ask) data, so buy/sell volume is ESTIMATED from lower-timeframe bars.\nClose Location: buy share = (close - low) / (high - low). Most balanced.\nCandle Direction: whole bar volume goes to buy if green, sell if red.\nTick Rule: compares each LTF close with the previous LTF close.")
+hvf_dist_mode  = input.string("Uniform Range", "Volume Distribution", options = ["Uniform Range", "Typical Price"], group = "Volume Estimation", tooltip = "Uniform Range spreads each LTF bar's volume evenly across its high-low range.\nTypical Price places all of it at (H+L+C)/3.")
+hvf_auto_ltf   = input.bool(true, "Auto LTF Source", group = "Volume Estimation", tooltip = "Picks the LTF from the HTF (<= 1D: 1m, <= 1W: 5m, larger: 60m), never below the chart TF. Keeps history coverage and speed balanced. Disable to use the manual LTF inputs.")
+
+hvf_imbalance_highlight = input.bool(true, "Highlight Imbalances", group = "Order Flow Imbalances")
+hvf_imbalance_ratio     = input.float(3.0, "Imbalance Ratio    ", minval = 1.5, maxval = 10.0, step = 0.5, group = "Order Flow Imbalances", tooltip = "Buy volume must be at least this multiple of the diagonal sell volume (and vice versa).")
+hvf_imbalance_min_vol   = input.float(0.0, "Min Imbalance Vol  ", minval = 0.0, group = "Order Flow Imbalances", tooltip = "Absolute minimum volume for an imbalance.")
+hvf_imbalance_min_avg   = input.float(0.25, "Min Imb Vol (x Avg Row)", minval = 0.0, maxval = 5.0, step = 0.05, group = "Order Flow Imbalances", tooltip = "Adaptive noise filter: imbalance volume must also be at least this multiple of the average row volume.")
+hvf_imbalance_empty     = input.bool(false, "Count Imbalance vs Empty Row", group = "Order Flow Imbalances", tooltip = "When OFF, a row is not flagged just because the opposing diagonal row has zero volume (removes edge-of-range noise).")
+hvf_stack_min           = input.int(3, "Stacked Imbalance Rows", minval = 2, maxval = 10, group = "Order Flow Imbalances", tooltip = "Consecutive imbalance rows needed to form a stacked imbalance zone.")
+hvf_show_zones          = input.bool(true, "Show Stacked Imbalance Zones", group = "Order Flow Imbalances", tooltip = "Extends stacked imbalances from CLOSED HTF candles across the chart as support (buy) / resistance (sell) zones.")
+hvf_max_zones           = input.int(6, "Max Zones          ", minval = 1, maxval = 20, group = "Order Flow Imbalances")
+hvf_hide_mitigated      = input.bool(true, "Hide Mitigated Zones", group = "Order Flow Imbalances", tooltip = "Removes a buy zone once price closes below it, or a sell zone once price closes above it.")
+
+hvf_show_prior   = input.bool(true, "Plot Prior POC / VAH / VAL", group = "Trading Levels", tooltip = "Plots the last CLOSED Group I candle's POC, VAH and VAL on the chart (non-repainting). Alerts are available for crosses of these levels.")
+hvf_prior_width  = input.int(1, "Prior Level Width  ", minval = 1, maxval = 4, group = "Trading Levels")
+
+hvf_offset          = input.int(15, "Projected Offset   ", minval = 1, maxval = 200, group = "Layout")
+hvf_space           = input.int(8, "Candle Space        ", minval = 1, maxval = 30, group = "Layout")
+hvf_candle_fp_space = input.int(1, "Footprint Gap       ", minval = 0, maxval = 20, group = "Layout")
+hvf_group_margin    = input.int(16, "Group Margin       ", minval = 1, maxval = 50, group = "Layout")
+hvf_candle_w_bars   = input.int(4, "Candle Width       ", minval = 2, maxval = 12, step = 1, group = "Layout")
+hvf_fp_w_bars       = input.int(18, "Footprint Width    ", minval = 6, maxval = 50, step = 2, group = "Layout")
+
+hvf_g1_show  = input.bool(true, "Enable Group I  ", inline = "1.0", group = "HTF I")
+hvf_g1_tf    = input.timeframe("D", "", inline = "1.0", group = "HTF I")
+hvf_g1_ltf   = input.timeframe("1", "LTF Source         ", group = "HTF I", tooltip = "Used only when Auto LTF Source is OFF. Must be <= chart timeframe.")
+hvf_g1_count = input.int(1, "Candle Count       ", minval = 1, maxval = 10, group = "HTF I")
+hvf_g1_rows  = input.int(40, "Row Resolution     ", minval = 10, maxval = 60, group = "HTF I")
+hvf_g1_map   = input.bool(false, "Map to Chart", group = "HTF I")
+
+hvf_g2_show  = input.bool(false, "Enable Group II ", inline = "1.0", group = "HTF II")
+hvf_g2_tf    = input.timeframe("W", "", inline = "1.0", group = "HTF II")
+hvf_g2_ltf   = input.timeframe("5", "LTF Source         ", group = "HTF II", tooltip = "Used only when Auto LTF Source is OFF. Must be <= chart timeframe.")
+hvf_g2_count = input.int(1, "Candle Count       ", minval = 1, maxval = 10, group = "HTF II")
+hvf_g2_rows  = input.int(40, "Row Resolution     ", minval = 10, maxval = 60, group = "HTF II")
+hvf_g2_map   = input.bool(false, "Map to Chart", group = "HTF II")
+
+hvf_theme = input.string("Teal - Red", "Theme                  ", options = ["Custom", "Teal - Navy", "Teal - Orange", "Teal - Red", "Blue - Orange", "Green - Red", "Brown - Black", "Aqua - Black", "Blue - Pink", "Cyan - Purple", "Green - Navy"], group = "Themes")
+
+hvf_bull_color     = input.color(colors_teal, "Bull / Bear                ", inline = "1.0", group = "Styles")
+hvf_bear_color     = input.color(colors_red, "", inline = "1.0", group = "Styles")
+hvf_poc_color      = input.color(colors_yellow, "POC / Value Area       ", inline = "2.0", group = "Styles")
+hvf_va_color       = input.color(colors_gray, "", inline = "2.0", group = "Styles")
+hvf_wick_color     = input.color(colors_gray, "Wick / Numbers         ", inline = "3.0", group = "Styles")
+hvf_num_color      = input.color(colors_black, "", inline = "3.0", group = "Styles")
+hvf_show_labels    = input.bool(true, "Show HTF Header Labels", group = "Styles")
+hvf_map_sep        = input.bool(true, "Show Mapped Separator", group = "Styles")
+hvf_map_trend      = input.bool(false, "Show Mapped Trend Line", group = "Styles")
+hvf_show_va_labels = input.bool(true, "POC / VAH / VAL Labels   ", group = "Styles")
+hvf_va_label_price = input.bool(false, "Include Price", group = "Styles")
+
+// # ========================================================================= #
+// # |   Types   | #
+// # ========================================================================= #
+
+type UDT_Store
+    array<line>  bin_lines
+    array<box>   bin_boxes
+    array<label> bin_labels
+
+type UDT_Palette
+    color bid_bg_hi
+    color bid_bg_lo
+    color bid_bd_hi
+    color bid_bd_lo
+    color ask_bg_hi
+    color ask_bg_lo
+    color ask_bd_hi
+    color ask_bd_lo
+    color bid_solid_bg
+    color bid_solid_bd
+    color ask_solid_bg
+    color ask_solid_bd
+
+type UDT_LTF_Tape
+    array<float> c
+    array<float> o
+    array<float> h
+    array<float> l
+    array<float> v
+
+type HTF_Footprint_Candle
+    string       tf
+    float        o
+    float        h
+    float        l
+    float        c
+    int          ot
+    int          ct
+    int          o_idx
+    int          c_idx
+    bool         is_bull
+    bool         is_closed        = false
+    bool         partial          = false
+    int          ltf_samples      = 0
+    int          fallback_samples = 0
+    int          computed_rows    = 0
+
+    array<float> ltf_c
+    array<float> ltf_o
+    array<float> ltf_h
+    array<float> ltf_l
+    array<float> ltf_v
+
+    array<float> bin_lows
+    array<float> bin_highs
+    array<float> bid_vols
+    array<float> ask_vols
+    array<float> tot_vols
+    array<bool>  buy_imbalances
+    array<bool>  sell_imbalances
+    array<float> stk_buy_lo
+    array<float> stk_buy_hi
+    array<float> stk_sell_lo
+    array<float> stk_sell_hi
+    int          buy_imb_count = 0
+    int          sell_imb_count = 0
+    int          poc_bin       = 0
+    float        poc_price
+    float        max_side_vol  = 0.0
+    float        avg_bin_vol   = 0.0
+    int          va_high_bin   = 0
+    int          va_low_bin    = 0
+    float        vah_price
+    float        val_price
+    float        buy_total     = 0.0
+    float        sell_total    = 0.0
+
+type UDT_Group
+    array<HTF_Footprint_Candle> candles
+    string tf
+    int    count
+    int    rows
+
+// # ========================================================================= #
+// # |   Formatting   | #
+// # ========================================================================= #
+
+method text_size(string size) =>
+    switch size
+        "Tiny"   => size.tiny
+        "Small"  => size.small
+        "Normal" => size.normal
+        "Large"  => size.large
+        "Huge"   => size.huge
+        "Auto"   => size.auto
+
+method font_style(string font) =>
+    switch font
+        "Default"   => font.family_default
+        "Monospace" => font.family_monospace
+
+minute_label(int mins) =>
+    switch
+        mins >= 60 and mins % 60 == 0 => str.tostring(int(mins / 60)) + "H"
+        => str.tostring(mins) + "m"
+
+tf_format(string tf) =>
+    string res = tf
+    if tf == "D" or tf == "1D"
+        res := "1D"
+    else if tf == "W" or tf == "1W"
+        res := "1W"
+    else if tf == "M" or tf == "1M"
+        res := "1M"
+    else
+        float mins = str.tonumber(tf)
+        if not na(mins)
+            res := minute_label(int(mins))
+    res
+
+is_dark() =>
+    chart.bg_color == color.black or chart.bg_color == #131722
+
+format_volume(float vol, bool compact) =>
+    if not compact
+        str.tostring(math.round(vol))
+    else if vol >= 1000000
+        str.tostring(vol / 1000000, "#.#") + "M"
+    else if vol >= 1000
+        str.tostring(vol / 1000, "#.#") + "K"
+    else
+        str.tostring(math.round(vol))
+
+format_delta(float d) =>
+    (d >= 0 ? "+" : "-") + format_volume(math.abs(d), true)
+
+pad_volume(string txt) =>
+    int len = str.length(txt)
+    switch
+        len == 1 => "   "
+        len == 2 => "  "
+        len == 3 => " "
+        => ""
+
+format_bid_ask(float bid_v, float ask_v, bool compact) =>
+    string s_bid = format_volume(bid_v, compact)
+    string s_ask = format_volume(ask_v, compact)
+    pad_volume(s_bid) + s_bid + " " + s_ask + pad_volume(s_ask)
+
+fade(color c, int amount) =>
+    color.new(c, math.min(100.0, color.t(c) + amount))
+
+// # ========================================================================= #
+// # |   Volume Math & Theme   | #
+// # ========================================================================= #
+
+calc_volume_ratio(float vol, float ref_max, string mode) =>
+    float ratio = 0.0
+    if vol > 0.0 and ref_max > 0.0
+        float raw = math.min(1.0, vol / ref_max)
+        ratio := switch mode
+            "Square Root" => math.sqrt(raw)
+            "Logarithmic" => math.log(1.0 + 9.0 * raw) / math.log(10.0)
+            "Linear"      => raw
+            => math.sqrt(raw)
+    ratio
+
+bar_length(float ratio, int half_bars) =>
+    int(math.max(1, math.round(ratio * half_bars)))
+
+bar_colors(UDT_Palette pal, bool is_bid, float ratio) =>
+    color bg = is_bid ? pal.bid_solid_bg : pal.ask_solid_bg
+    color bd = is_bid ? pal.bid_solid_bd : pal.ask_solid_bd
+    if hvf_fp_gradient
+        bg := color.from_gradient(ratio, 0.0, 1.0, is_bid ? pal.bid_bg_lo : pal.ask_bg_lo, is_bid ? pal.bid_bg_hi : pal.ask_bg_hi)
+        bd := color.from_gradient(ratio, 0.0, 1.0, is_bid ? pal.bid_bd_lo : pal.ask_bd_lo, is_bid ? pal.bid_bd_hi : pal.ask_bd_hi)
+    [bg, bd]
+
+get_theme_palette(color custom_bull, color custom_bear) =>
+    color bull_c = switch hvf_theme
+        "Teal - Navy"   => colors_teal
+        "Teal - Orange" => colors_teal
+        "Teal - Red"    => colors_teal
+        "Blue - Orange" => colors_blue
+        "Green - Red"   => colors_green
+        "Brown - Black" => colors_brown
+        "Aqua - Black"  => colors_aqua
+        "Blue - Pink"   => colors_blue
+        "Cyan - Purple" => colors_cyan
+        "Green - Navy"  => colors_green
+        => custom_bull
+    color bear_c = switch hvf_theme
+        "Teal - Navy"   => colors_navy
+        "Teal - Orange" => colors_orange
+        "Teal - Red"    => colors_red
+        "Blue - Orange" => colors_orange
+        "Green - Red"   => colors_red
+        "Brown - Black" => colors_black
+        "Aqua - Black"  => colors_black
+        "Blue - Pink"   => colors_pink
+        "Cyan - Purple" => colors_purple
+        "Green - Navy"  => colors_navy
+        => custom_bear
+    [bull_c, bear_c]
+
+[theme_bull_color, theme_bear_color] = get_theme_palette(hvf_bull_color, hvf_bear_color)
+
+new_palette(color bull_c, color bear_c) =>
+    UDT_Palette.new(bid_bg_hi = color.new(bear_c, 15), bid_bg_lo = color.new(bear_c, 70), bid_bd_hi = color.new(bear_c, 20), bid_bd_lo = color.new(bear_c, 55), ask_bg_hi = color.new(bull_c, 15), ask_bg_lo = color.new(bull_c, 70), ask_bd_hi = color.new(bull_c, 20), ask_bd_lo = color.new(bull_c, 55), bid_solid_bg = color.new(bear_c, 25), bid_solid_bd = color.new(bear_c, 40), ask_solid_bg = color.new(bull_c, 25), ask_solid_bd = color.new(bull_c, 40))
+
+// Layout (constant for a given set of inputs)
+int CANDLE_W      = hvf_candle_w_bars % 2 == 0 ? hvf_candle_w_bars : hvf_candle_w_bars + 1
+int CANDLE_HALF_W = math.max(1, int(CANDLE_W / 2))
+int HALF_FP       = math.max(4, int(hvf_fp_w_bars / 2))
+int UNIT_W        = CANDLE_W + hvf_candle_fp_space + HALF_FP * 2 + hvf_space
+
+// # ========================================================================= #
+// # |   Store (budget-guarded drawing)   | #
+// # ========================================================================= #
+
+var UDT_Store store = UDT_Store.new(array.new<line>(), array.new<box>(), array.new<label>())
+
+method clean(UDT_Store s) =>
+    for obj in s.bin_lines
+        obj.delete()
+    for obj in s.bin_boxes
+        obj.delete()
+    for obj in s.bin_labels
+        obj.delete()
+    s.bin_lines.clear()
+    s.bin_boxes.clear()
+    s.bin_labels.clear()
+
+method add_box(UDT_Store s, int left, float top, int right, float bottom, color bg, color border, int border_width, string txt = "", color txt_color = na) =>
+    if s.bin_boxes.size() < MAX_OBJECTS
+        s.bin_boxes.push(box.new(left = left, top = top, right = right, bottom = bottom, bgcolor = bg, border_color = border, border_width = border_width, text = txt, text_color = txt_color, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center))
+
+method add_line(UDT_Store s, int x1, float y1, int x2, float y2, color css, int width, string ln_style = line.style_solid, bool extend_both = false) =>
+    if s.bin_lines.size() < MAX_OBJECTS
+        s.bin_lines.push(line.new(x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = css, width = width, style = ln_style, extend = extend_both ? extend.both : extend.none))
+
+method add_label(UDT_Store s, int x, float y, string txt, color txt_color, string lbl_style, string size_name, string tip = "") =>
+    if s.bin_labels.size() < MAX_OBJECTS
+        s.bin_labels.push(label.new(x = x, y = y, text = txt, tooltip = tip, color = color_transparent, textcolor = txt_color, style = lbl_style, size = text_size(size_name), text_font_family = font_style(general_font)))
+
+method draw_level_label(UDT_Store s, int x, float price, string name, string tip_prefix, color css) =>
+    string txt = hvf_va_label_price ? name + " " + str.tostring(price, format.mintick) : name
+    s.add_label(x, price, txt, css, label.style_label_left, general_text, tip_prefix + ": " + str.tostring(price, format.mintick))
+
+// # ========================================================================= #
+// # |   HTF Candle   | #
+// # ========================================================================= #
+
+new_candle(string tf) =>
+    HTF_Footprint_Candle.new(tf = tf, o = open, h = high, l = low, c = close, ot = time, ct = time, o_idx = bar_index, c_idx = bar_index, is_bull = close >= open, ltf_c = array.new<float>(), ltf_o = array.new<float>(), ltf_h = array.new<float>(), ltf_l = array.new<float>(), ltf_v = array.new<float>(), bin_lows = array.new<float>(), bin_highs = array.new<float>(), bid_vols = array.new<float>(), ask_vols = array.new<float>(), tot_vols = array.new<float>(), buy_imbalances = array.new<bool>(), sell_imbalances = array.new<bool>(), stk_buy_lo = array.new<float>(), stk_buy_hi = array.new<float>(), stk_sell_lo = array.new<float>(), stk_sell_hi = array.new<float>())
+
+method update_candle(HTF_Footprint_Candle candle) =>
+    candle.c := close
+    candle.ct := time
+    candle.c_idx := bar_index
+    candle.h := math.max(candle.h, high)
+    candle.l := math.min(candle.l, low)
+    candle.is_bull := candle.c >= candle.o
+
+method settle_candle(HTF_Footprint_Candle candle) =>
+    candle.is_closed := true
+    candle.ct := time[1]
+    candle.c_idx := bar_index - 1
+
+method accumulate_ltf(HTF_Footprint_Candle candle, UDT_LTF_Tape tape) =>
+    int n = na(tape.c) ? 0 : tape.c.size()
+    if n > 0
+        for i = 0 to n - 1
+            candle.ltf_c.push(tape.c.get(i))
+            candle.ltf_o.push(tape.o.get(i))
+            candle.ltf_h.push(tape.h.get(i))
+            candle.ltf_l.push(tape.l.get(i))
+            candle.ltf_v.push(tape.v.get(i))
+        candle.ltf_samples += n
+    else
+        // No intrabar history available for this bar: fall back to the chart bar (coarser)
+        candle.ltf_c.push(close)
+        candle.ltf_o.push(open)
+        candle.ltf_h.push(high)
+        candle.ltf_l.push(low)
+        candle.ltf_v.push(volume)
+        candle.ltf_samples += 1
+        candle.fallback_samples += 1
+
+// # ========================================================================= #
+// # |   Footprint Profile   | #
+// # ========================================================================= #
+
+method reset_profile(HTF_Footprint_Candle candle) =>
+    candle.bin_lows.clear()
+    candle.bin_highs.clear()
+    candle.bid_vols.clear()
+    candle.ask_vols.clear()
+    candle.tot_vols.clear()
+    candle.buy_imbalances.clear()
+    candle.sell_imbalances.clear()
+    candle.stk_buy_lo.clear()
+    candle.stk_buy_hi.clear()
+    candle.stk_sell_lo.clear()
+    candle.stk_sell_hi.clear()
+    candle.buy_imb_count := 0
+    candle.sell_imb_count := 0
+    candle.poc_bin := 0
+    candle.poc_price := candle.c
+    candle.max_side_vol := 0.0
+    candle.avg_bin_vol := 0.0
+    candle.va_high_bin := 0
+    candle.va_low_bin := 0
+    candle.vah_price := candle.h
+    candle.val_price := candle.l
+    candle.buy_total := 0.0
+    candle.sell_total := 0.0
+
+method seed_bins(HTF_Footprint_Candle candle, int num_rows, float price_low, float step) =>
+    for r = 0 to num_rows - 1
+        float bin_low = price_low + r * step
+        candle.bin_lows.push(bin_low)
+        candle.bin_highs.push(bin_low + step)
+        candle.bid_vols.push(0.0)
+        candle.ask_vols.push(0.0)
+        candle.tot_vols.push(0.0)
+        candle.buy_imbalances.push(false)
+        candle.sell_imbalances.push(false)
+
+method add_to_bin(HTF_Footprint_Candle candle, int idx, float buy_v, float sell_v) =>
+    candle.bid_vols.set(idx, candle.bid_vols.get(idx) + sell_v)
+    candle.ask_vols.set(idx, candle.ask_vols.get(idx) + buy_v)
+
+// Estimated buy/sell split of one lower-timeframe bar
+method split_volume(HTF_Footprint_Candle candle, int idx) =>
+    float s_close = candle.ltf_c.get(idx)
+    float s_open  = candle.ltf_o.get(idx)
+    float s_high  = candle.ltf_h.get(idx)
+    float s_low   = candle.ltf_l.get(idx)
+    float s_vol   = nz(candle.ltf_v.get(idx))
+    float dir_buy = s_close > s_open ? s_vol : s_close < s_open ? 0.0 : s_vol * 0.5
+    float buy_v = switch hvf_split_mode
+        "Close Location" => s_high > s_low ? s_vol * (s_close - s_low) / (s_high - s_low) : dir_buy
+        "Tick Rule" =>
+            float ref_c = idx > 0 ? candle.ltf_c.get(idx - 1) : s_open
+            s_close > ref_c ? s_vol : s_close < ref_c ? 0.0 : s_vol * 0.5
+        => dir_buy
+    [buy_v, s_vol - buy_v]
+
+clamp_row(float px, float price_low, float step, int num_rows) =>
+    math.max(0, math.min(num_rows - 1, int(math.floor((px - price_low) / step))))
+
+// Distributes one LTF bar's volume across the rows it overlaps (volume-preserving)
+method bin_slice(HTF_Footprint_Candle candle, int idx, int num_rows, float price_low, float step, float buy_v, float sell_v) =>
+    float s_high  = candle.ltf_h.get(idx)
+    float s_low   = candle.ltf_l.get(idx)
+    float s_close = candle.ltf_c.get(idx)
+    if hvf_dist_mode == "Typical Price" or s_high <= s_low
+        float px = hvf_dist_mode == "Typical Price" ? (s_high + s_low + s_close) / 3.0 : s_close
+        candle.add_to_bin(clamp_row(px, price_low, step, num_rows), buy_v, sell_v)
+    else
+        int r0 = clamp_row(s_low, price_low, step, num_rows)
+        int r1 = clamp_row(s_high, price_low, step, num_rows)
+        float covered = 0.0
+        for r = r0 to r1
+            covered += math.max(0.0, math.min(s_high, candle.bin_highs.get(r)) - math.max(s_low, candle.bin_lows.get(r)))
+        if covered <= 0.0
+            candle.add_to_bin(clamp_row(s_close, price_low, step, num_rows), buy_v, sell_v)
+        else
+            for r = r0 to r1
+                float overlap = math.min(s_high, candle.bin_highs.get(r)) - math.max(s_low, candle.bin_lows.get(r))
+                if overlap > 0.0
+                    float frac = overlap / covered
+                    candle.add_to_bin(r, buy_v * frac, sell_v * frac)
+
+// Resolves POC, max side volume and average row volume; returns total binned volume
+method compute_stats(HTF_Footprint_Candle candle, int num_rows, float step) =>
+    float max_bin = 0.0
+    float max_side = 0.0
+    float sum_v = 0.0
+    int poc_bin = 0
+    for r = 0 to num_rows - 1
+        float bid_v = candle.bid_vols.get(r)
+        float ask_v = candle.ask_vols.get(r)
+        float total = bid_v + ask_v
+        candle.tot_vols.set(r, total)
+        sum_v += total
+        if total > max_bin
+            max_bin := total
+            poc_bin := r
+        max_side := math.max(max_side, math.max(bid_v, ask_v))
+    candle.poc_bin := poc_bin
+    candle.poc_price := candle.bin_lows.get(poc_bin) + step * 0.5
+    candle.max_side_vol := max_side > 0.0 ? max_side : max_bin
+    candle.avg_bin_vol := num_rows > 0 ? sum_v / num_rows : 0.0
+    sum_v
+
+// Auction Market Theory value area: expands 70% of volume outward from the POC
+method compute_value_area(HTF_Footprint_Candle candle, int num_rows, float sum_v) =>
+    int va_hi = candle.poc_bin
+    int va_lo = candle.poc_bin
+    if sum_v > 0.0 and num_rows > 0
+        float target_vol = sum_v * 0.70
+        float acc_vol = candle.tot_vols.get(candle.poc_bin)
+        while acc_vol < target_vol and (va_hi < num_rows - 1 or va_lo > 0)
+            float up_vol = va_hi < num_rows - 1 ? candle.tot_vols.get(va_hi + 1) : 0.0
+            float dn_vol = va_lo > 0 ? candle.tot_vols.get(va_lo - 1) : 0.0
+            if va_hi < num_rows - 1 and (va_lo == 0 or up_vol >= dn_vol)
+                va_hi += 1
+                acc_vol += up_vol
+            else if va_lo > 0
+                va_lo -= 1
+                acc_vol += dn_vol
+            else
+                break
+    candle.va_high_bin := va_hi
+    candle.va_low_bin := va_lo
+    candle.vah_price := candle.bin_highs.size() > va_hi ? candle.bin_highs.get(va_hi) : candle.h
+    candle.val_price := candle.bin_lows.size() > va_lo ? candle.bin_lows.get(va_lo) : candle.l
+
+method find_stacks(HTF_Footprint_Candle candle, int num_rows) =>
+    int buy_run = 0
+    int sell_run = 0
+    for r = 0 to num_rows
+        bool b = r < num_rows ? candle.buy_imbalances.get(r) : false
+        bool s = r < num_rows ? candle.sell_imbalances.get(r) : false
+        if b
+            buy_run += 1
+        else
+            if buy_run >= hvf_stack_min
+                candle.stk_buy_lo.push(candle.bin_lows.get(r - buy_run))
+                candle.stk_buy_hi.push(candle.bin_highs.get(r - 1))
+            buy_run := 0
+        if s
+            sell_run += 1
+        else
+            if sell_run >= hvf_stack_min
+                candle.stk_sell_lo.push(candle.bin_lows.get(r - sell_run))
+                candle.stk_sell_hi.push(candle.bin_highs.get(r - 1))
+            sell_run := 0
+
+method compute_imbalances(HTF_Footprint_Candle candle, int num_rows) =>
+    int buy_cnt = 0
+    int sell_cnt = 0
+    float min_vol = math.max(hvf_imbalance_min_vol, candle.avg_bin_vol * hvf_imbalance_min_avg)
+    if num_rows > 1
+        for r = 0 to num_rows - 2
+            float curr_bid = candle.bid_vols.get(r)
+            float next_ask = candle.ask_vols.get(r + 1)
+
+            // Buying imbalance: buy volume at r+1 dominates diagonal sell volume at r
+            bool buy_ratio_ok = curr_bid > 0.0 ? next_ask >= curr_bid * hvf_imbalance_ratio : hvf_imbalance_empty
+            if next_ask > 0.0 and next_ask >= min_vol and buy_ratio_ok
+                candle.buy_imbalances.set(r + 1, true)
+                buy_cnt += 1
+
+            // Selling imbalance: sell volume at r dominates diagonal buy volume at r+1
+            bool sell_ratio_ok = next_ask > 0.0 ? curr_bid >= next_ask * hvf_imbalance_ratio : hvf_imbalance_empty
+            if curr_bid > 0.0 and curr_bid >= min_vol and sell_ratio_ok
+                candle.sell_imbalances.set(r, true)
+                sell_cnt += 1
+    candle.buy_imb_count := buy_cnt
+    candle.sell_imb_count := sell_cnt
+    candle.find_stacks(num_rows)
+
+// Closed candles are computed once and cached; the live candle is recomputed on each call
+method compute_footprint(HTF_Footprint_Candle candle, int num_rows) =>
+    if not candle.is_closed or candle.computed_rows != num_rows
+        candle.reset_profile()
+        int n = candle.ltf_v.size()
+        float step = (candle.h - candle.l) / math.max(1, num_rows)
+        bool binned = step > 0 and num_rows > 0 and n > 0
+        if binned
+            candle.seed_bins(num_rows, candle.l, step)
+        if n > 0
+            for i = 0 to n - 1
+                [buy_v, sell_v] = candle.split_volume(i)
+                candle.buy_total += buy_v
+                candle.sell_total += sell_v
+                if binned
+                    candle.bin_slice(i, num_rows, candle.l, step, buy_v, sell_v)
+        if binned
+            float sum_v = candle.compute_stats(num_rows, step)
+            candle.compute_value_area(num_rows, sum_v)
+            candle.compute_imbalances(num_rows)
+        candle.computed_rows := num_rows
+        if candle.is_closed
+            // Profile is final; release intrabar memory
+            candle.ltf_c.clear()
+            candle.ltf_o.clear()
+            candle.ltf_h.clear()
+            candle.ltf_l.clear()
+            candle.ltf_v.clear()
+
+// # ========================================================================= #
+// # |   Footprint Drawing   | #
+// # ========================================================================= #
+
+method show_row_numbers(HTF_Footprint_Candle candle, int r, float tot_v) =>
+    switch hvf_fp_num_mode
+        "All Rows"                 => true
+        "Significant Only (> Avg)" => tot_v >= candle.avg_bin_vol
+        "POC Only"                 => r == candle.poc_bin
+        "Imbalances Only"          => candle.buy_imbalances.get(r) or candle.sell_imbalances.get(r)
+        => false
+
+// Max 2 boxes + 1 label per row: POC / imbalance emphasis is applied to the bars themselves
+method draw_row(HTF_Footprint_Candle candle, int r, UDT_Store s, UDT_Palette pal, int fp_center, int half_fp_bars, float ref_max) =>
+    float bin_low  = candle.bin_lows.get(r)
+    float bin_high = candle.bin_highs.get(r)
+    float bid_v    = candle.bid_vols.get(r)
+    float ask_v    = candle.ask_vols.get(r)
+    float tot_v    = bid_v + ask_v
+
+    float ratio_b = calc_volume_ratio(bid_v, ref_max, hvf_fp_scale_mode)
+    float ratio_a = calc_volume_ratio(ask_v, ref_max, hvf_fp_scale_mode)
+    int bid_len = bid_v > 0.0 ? bar_length(ratio_b, half_fp_bars) : 0
+    int ask_len = ask_v > 0.0 ? bar_length(ratio_a, half_fp_bars) : 0
+
+    bool is_poc   = hvf_fp_highlight_poc and r == candle.poc_bin
+    bool buy_imb  = hvf_imbalance_highlight and candle.buy_imbalances.get(r)
+    bool sell_imb = hvf_imbalance_highlight and candle.sell_imbalances.get(r)
+    bool in_va    = r >= candle.va_low_bin and r <= candle.va_high_bin
+    int dim       = hvf_dim_outside_va and not in_va ? 35 : 0
+
+    if bid_len > 0
+        [b_bg, b_bd] = bar_colors(pal, true, ratio_b)
+        color bg = sell_imb ? color.new(theme_bear_color, 5) : fade(b_bg, dim)
+        color bd = is_poc ? hvf_poc_color : sell_imb ? theme_bear_color : fade(b_bd, dim)
+        s.add_box(fp_center - bid_len, bin_high, fp_center, bin_low, bg, bd, is_poc or sell_imb ? 2 : 1)
+
+    if ask_len > 0
+        [a_bg, a_bd] = bar_colors(pal, false, ratio_a)
+        color bg = buy_imb ? color.new(theme_bull_color, 5) : fade(a_bg, dim)
+        color bd = is_poc ? hvf_poc_color : buy_imb ? theme_bull_color : fade(a_bd, dim)
+        s.add_box(fp_center, bin_high, fp_center + ask_len, bin_low, bg, bd, is_poc or buy_imb ? 2 : 1)
+
+    if hvf_fp_show_numbers and tot_v > 0 and candle.show_row_numbers(r, tot_v)
+        color lbl_css = r == candle.poc_bin ? hvf_poc_color : candle.buy_imbalances.get(r) ? theme_bull_color : candle.sell_imbalances.get(r) ? theme_bear_color : hvf_num_color
+        s.add_label(fp_center, (bin_low + bin_high) * 0.5, format_bid_ask(bid_v, ask_v, hvf_fp_compact_num), lbl_css, label.style_label_center, general_text)
+
+method draw_footprint(HTF_Footprint_Candle candle, UDT_Store s, UDT_Palette pal, int fp_center, int half_fp_bars) =>
+    int bins = candle.bin_lows.size()
+    if bins > 0
+        float ref_max = math.max(1.0, candle.max_side_vol)
+        for r = 0 to bins - 1
+            candle.draw_row(r, s, pal, fp_center, half_fp_bars, ref_max)
+
+method draw_value_area(HTF_Footprint_Candle candle, UDT_Store s, int fp_center, int half_fp_bars) =>
+    if candle.bin_lows.size() > 0 and not na(candle.vah_price) and not na(candle.val_price)
+        int fp_left = fp_center - half_fp_bars
+        int fp_right = fp_center + half_fp_bars
+        s.add_line(fp_left, candle.vah_price, fp_right, candle.vah_price, hvf_va_color, 2)
+        s.add_line(fp_left, candle.val_price, fp_right, candle.val_price, hvf_va_color, 2)
+        if not na(candle.poc_price)
+            s.add_line(fp_left, candle.poc_price, fp_right, candle.poc_price, hvf_poc_color, 1, line.style_dotted)
+        if hvf_show_va_labels
+            s.draw_level_label(fp_right, candle.vah_price, "VAH", "Value Area High", hvf_va_color)
+            s.draw_level_label(fp_right, candle.val_price, "VAL", "Value Area Low", hvf_va_color)
+            if not na(candle.poc_price)
+                s.draw_level_label(fp_right, candle.poc_price, "POC", "Point of Control", hvf_poc_color)
+
+method draw_body(HTF_Footprint_Candle candle, UDT_Store s, int c_left, int c_right) =>
+    color css = candle.is_bull ? theme_bull_color : theme_bear_color
+    float body_top = math.max(candle.o, candle.c)
+    float body_bot = math.min(candle.o, candle.c)
+    int wick_x = math.round(math.avg(c_left, c_right))
+    s.add_box(c_left, body_top, c_right, body_bot, css, css, 1)
+    if candle.h > body_top
+        s.add_line(wick_x, body_top, wick_x, candle.h, css, 1)
+    if body_bot > candle.l
+        s.add_line(wick_x, body_bot, wick_x, candle.l, css, 1)
+
+method draw_stats(HTF_Footprint_Candle candle, UDT_Store s, int x) =>
+    float delta = candle.buy_total - candle.sell_total
+    float total = candle.buy_total + candle.sell_total
+    string txt = "Δ " + format_delta(delta) + "\nV " + format_volume(total, true)
+    if not candle.is_closed
+        txt += "\nLIVE"
+    if candle.partial or candle.fallback_samples > 0
+        txt += "\n~ coarse"
+    string tip = "Estimated (" + hvf_split_mode + ")\nBuy: " + format_volume(candle.buy_total, true) + "  Sell: " + format_volume(candle.sell_total, true) + "\nBuy imbalances: " + str.tostring(candle.buy_imb_count) + "  Sell imbalances: " + str.tostring(candle.sell_imb_count) + (candle.partial or candle.fallback_samples > 0 ? "\nPart of this candle uses chart-bar data (LTF history or period start unavailable)." : "") + (candle.is_closed ? "" : "\nLive candle: values update until the period closes.")
+    s.add_label(x, candle.l, txt, delta >= 0 ? theme_bull_color : theme_bear_color, label.style_label_up, general_text, tip)
+
+// # ========================================================================= #
+// # |   Stacked Imbalance Zones   | #
+// # ========================================================================= #
+
+zone_mitigated(float top, float bottom, bool is_buy, int from_idx) =>
+    bool hit = false
+    int bars = math.min(last_bar_index - from_idx, 4999)
+    if bars > 0
+        for k = 0 to bars - 1
+            if is_buy ? close[k] < bottom : close[k] > top
+                hit := true
+                break
+    hit
+
+method draw_zone_set(HTF_Footprint_Candle c, UDT_Store s, array<float> los, array<float> his, bool is_buy, int right_x, int budget, string tf_txt) =>
+    int drawn = 0
+    int n = los.size()
+    if n > 0 and budget > 0
+        for j = 0 to n - 1
+            if drawn >= budget
+                break
+            float lo = los.get(j)
+            float hi = his.get(j)
+            if not (hvf_hide_mitigated and zone_mitigated(hi, lo, is_buy, c.c_idx))
+                color css = is_buy ? theme_bull_color : theme_bear_color
+                s.add_box(c.o_idx, hi, right_x, lo, color.new(css, 85), color.new(css, 40), 1, (is_buy ? "Stacked Buy " : "Stacked Sell ") + tf_txt, color.new(css, 20))
+                drawn += 1
+    drawn
+
+draw_group_zones(UDT_Group g, UDT_Store s, int right_x, int budget) =>
+    int used = 0
+    int n = g.candles.size()
+    if n > 0 and budget > 0
+        for i = 0 to n - 1
+            HTF_Footprint_Candle c = g.candles.get(i)
+            if c.is_closed and used < budget
+                used += c.draw_zone_set(s, c.stk_buy_lo, c.stk_buy_hi, true, right_x, budget - used, tf_format(g.tf))
+                if used < budget
+                    used += c.draw_zone_set(s, c.stk_sell_lo, c.stk_sell_hi, false, right_x, budget - used, tf_format(g.tf))
+    used
+
+// # ========================================================================= #
+// # |   Projected & Mapped Rendering   | #
+// # ========================================================================= #
+
+render_htf_group(UDT_Group group, int disp_count, int base_offset, int rows, UDT_Palette pal, UDT_Store s) =>
+    int total = math.min(group.candles.size(), disp_count)
+    if total > 0
+        float group_max_h = -1.0e10
+        int min_x = 999999999
+        int max_x = -999999999
+        for i = 0 to total - 1
+            HTF_Footprint_Candle candle = group.candles.get(i)
+            candle.compute_footprint(rows)
+
+            int shift = base_offset + (total - 1 - i) * UNIT_W
+            int candle_center = last_bar_index + shift + CANDLE_HALF_W
+            int c_left = candle_center - CANDLE_HALF_W
+            int c_right = candle_center + CANDLE_HALF_W
+            int fp_center = c_right + hvf_candle_fp_space + 1 + HALF_FP
+
+            group_max_h := math.max(group_max_h, candle.h)
+            min_x := math.min(min_x, c_left)
+            max_x := math.max(max_x, fp_center + HALF_FP)
+
+            candle.draw_body(s, c_left, c_right)
+            if candle.bin_highs.size() > 0
+                s.add_line(fp_center, candle.bin_highs.last(), fp_center, candle.bin_lows.first(), color.new(hvf_wick_color, 60), 1, line.style_dotted)
+            candle.draw_footprint(s, pal, fp_center, HALF_FP)
+            candle.draw_value_area(s, fp_center, HALF_FP)
+            if hvf_show_stats
+                candle.draw_stats(s, candle_center)
+
+        if hvf_show_labels and group_max_h > -1.0e9
+            s.add_label(math.round((min_x + max_x) * 0.5), group_max_h, tf_format(group.tf), chart.fg_color, label.style_label_down, "Large")
+
+draw_mapped_group(UDT_Group group, bool is_group2, UDT_Store s) =>
+    int total = math.min(group.candles.size(), group.count)
+    if total > 0
+        for i = 0 to total - 1
+            HTF_Footprint_Candle candle = group.candles.get(i)
+            if na(candle.o) or na(candle.h) or na(candle.l) or na(candle.c)
+                continue
+            int x1 = candle.o_idx
+            int x2 = candle.is_closed ? candle.c_idx : bar_index
+            if x2 < x1
+                x2 := x1
+            color css = candle.is_bull ? theme_bull_color : theme_bear_color
+            float body_top = math.max(candle.o, candle.c)
+            float body_bot = math.min(candle.o, candle.c)
+            int wick_x = math.round(math.avg(x1, x2))
+            s.add_box(x1, body_top, x2, body_bot, color.new(css, 85), css, 1)
+            if candle.h > body_top
+                s.add_line(wick_x, body_top, wick_x, candle.h, css, 1)
+            if candle.l < body_bot
+                s.add_line(wick_x, body_bot, wick_x, candle.l, css, 1)
+            if hvf_map_trend
+                s.add_line(x1, candle.o, x2, candle.c, css, 1)
+            if hvf_map_sep and x1 > 0
+                s.add_line(x1, candle.h, x1, candle.l, color.new(hvf_wick_color, 70), 1, line.style_dotted, true)
+            if hvf_show_labels
+                string tf_txt = is_group2 ? tf_format(group.tf) + "\n \n " : tf_format(group.tf) + "\n"
+                s.add_label(wick_x, candle.h, tf_txt, css, label.style_label_down, general_text)
+
+// # ========================================================================= #
+// # |   Validation, Budgets & Data   | #
+// # ========================================================================= #
+
+int chart_secs = timeframe.in_seconds(timeframe.period)
+
+resolve_ltf(string htf, string manual_ltf) =>
+    int htf_secs = timeframe.in_seconds(htf)
+    string cand = hvf_auto_ltf ? (htf_secs <= 86400 ? "1" : htf_secs <= 604800 ? "5" : "60") : manual_ltf
+    timeframe.in_seconds(cand) <= chart_secs ? cand : timeframe.period
+
+g1_htf_ok  = timeframe.in_seconds(hvf_g1_tf) >= chart_secs
+g2_htf_ok  = timeframe.in_seconds(hvf_g2_tf) >= chart_secs
+g1_active  = hvf_g1_show and g1_htf_ok
+g2_active  = hvf_g2_show and g2_htf_ok
+g1_ltf     = resolve_ltf(hvf_g1_tf, hvf_g1_ltf)
+g2_ltf     = resolve_ltf(hvf_g2_tf, hvf_g2_ltf)
+g1_ltf_bad = not hvf_auto_ltf and hvf_g1_show and timeframe.in_seconds(hvf_g1_ltf) > chart_secs
+g2_ltf_bad = not hvf_auto_ltf and hvf_g2_show and timeframe.in_seconds(hvf_g2_ltf) > chart_secs
+
+// Fit projected candles inside TradingView's 500-bars-into-the-future limit
+int avail_future = MAX_FUTURE_BARS - hvf_offset
+int g1_proj      = g1_active ? math.max(0, math.min(hvf_g1_count, math.floor(avail_future / UNIT_W))) : 0
+int g2_space     = avail_future - g1_proj * UNIT_W - (g1_proj > 0 ? hvf_group_margin : 0)
+int g2_proj      = g2_active ? math.max(0, math.min(hvf_g2_count, math.floor(g2_space / UNIT_W))) : 0
+bool proj_cut    = (g1_active and g1_proj < hvf_g1_count) or (g2_active and g2_proj < hvf_g2_count)
+
+// Row budget: <= 2 boxes and <= 1 number label per row, plus fixed per-candle objects
+int total_proj    = g1_proj + g2_proj
+int mapped_n      = (g1_active and hvf_g1_map ? hvf_g1_count : 0) + (g2_active and hvf_g2_map ? hvf_g2_count : 0)
+int nonrow_boxes  = total_proj + mapped_n + (hvf_show_zones ? hvf_max_zones : 0)
+int nonrow_labels = total_proj * 4 + 2 + mapped_n
+int box_rows_cap  = total_proj > 0 ? math.floor((MAX_OBJECTS - nonrow_boxes) / (2 * total_proj)) : 60
+int lbl_rows_cap  = hvf_fp_show_numbers and total_proj > 0 ? math.floor((MAX_OBJECTS - nonrow_labels) / total_proj) : 60
+int row_cap       = math.max(5, math.min(box_rows_cap, lbl_rows_cap))
+int rows_g1       = math.min(hvf_g1_rows, row_cap)
+int rows_g2       = math.min(hvf_g2_rows, row_cap)
+bool rows_cut     = (g1_proj > 0 and rows_g1 < hvf_g1_rows) or (g2_proj > 0 and rows_g2 < hvf_g2_rows)
+
+[g1_cL, g1_oP, g1_hI, g1_lO, g1_vO] = request.security_lower_tf("", g1_ltf, [close, open, high, low, volume])
+[g2_cL, g2_oP, g2_hI, g2_lO, g2_vO] = request.security_lower_tf("", g2_ltf, [close, open, high, low, volume])
+
+UDT_LTF_Tape g1_tape = UDT_LTF_Tape.new(c = g1_cL, o = g1_oP, h = g1_hI, l = g1_lO, v = g1_vO)
+UDT_LTF_Tape g2_tape = UDT_LTF_Tape.new(c = g2_cL, o = g2_oP, h = g2_hI, l = g2_lO, v = g2_vO)
+
+var UDT_Group group_1 = UDT_Group.new(candles = array.new<HTF_Footprint_Candle>(), tf = hvf_g1_tf, count = hvf_g1_count, rows = rows_g1)
+var UDT_Group group_2 = UDT_Group.new(candles = array.new<HTF_Footprint_Candle>(), tf = hvf_g2_tf, count = hvf_g2_count, rows = rows_g2)
+
+var float cum_volume = 0.0
+cum_volume += nz(volume)
+
+// # ========================================================================= #
+// # |   Group Tracking   | #
+// # ========================================================================= #
+
+const string default_tz = "America/New_York"
+const string ny_session = "0000-0000"
+
+string anchor_ses = hvf_anchor_ny_midnight ? ny_session : ""
+string anchor_tz  = hvf_anchor_ny_midnight ? default_tz : ""
+
+session_begins(string tf, string ses, string tz) =>
+    ta.change(time(tf, ses, tz)) != 0
+
+// Returns the candle that just closed (profile computed and cached), or na
+advance_group(UDT_Group group, bool is_new_period, UDT_LTF_Tape tape) =>
+    HTF_Footprint_Candle settled = na
+    array<HTF_Footprint_Candle> candles = group.candles
+    if is_new_period or candles.size() == 0
+        if candles.size() > 0
+            settled := candles.first()
+            settled.settle_candle()
+            settled.compute_footprint(group.rows)
+        if candles.size() >= group.count
+            candles.pop()
+        HTF_Footprint_Candle nc = new_candle(group.tf)
+        // First candle on the chart usually starts mid-period
+        nc.partial := not is_new_period
+        candles.unshift(nc)
+    else
+        candles.first().update_candle()
+    candles.first().accumulate_ltf(tape)
+    settled
+
+bool g1_new_bar = session_begins(hvf_g1_tf, anchor_ses, anchor_tz)
+bool g2_new_bar = session_begins(hvf_g2_tf, anchor_ses, anchor_tz)
+
+var float prior_poc = na
+var float prior_vah = na
+var float prior_val = na
+
+if g1_active
+    HTF_Footprint_Candle g1_settled = advance_group(group_1, g1_new_bar, g1_tape)
+    if not na(g1_settled) and g1_settled.bin_lows.size() > 0
+        prior_poc := g1_settled.poc_price
+        prior_vah := g1_settled.vah_price
+        prior_val := g1_settled.val_price
+
+if g2_active
+    advance_group(group_2, g2_new_bar, g2_tape)
+
+// # ========================================================================= #
+// # |   Visuals   | #
+// # ========================================================================= #
+
+draw_warning_table(array<string> msgs) =>
+    var table tbl = table.new(position.top_center, 1, 8, bgcolor = na, frame_color = chart.fg_color, frame_width = 1, border_color = chart.fg_color, border_width = 1)
+    table.clear(tbl, 0, 0, 0, 7)
+    table.cell(tbl, 0, 0, "HTF Footprint Notes", text_color = colors_white, bgcolor = is_dark() ? #1e293b : chart.fg_color, text_size = size.small, text_font_family = font_style(general_font))
+    for i = 0 to math.min(msgs.size(), 7) - 1
+        table.cell(tbl, 0, i + 1, msgs.get(i), text_color = is_dark() ? colors_white : colors_black, bgcolor = is_dark() ? chart.bg_color : colors_white, text_size = size.tiny, text_font_family = font_style(general_font), text_halign = text.align_left)
+
+has_coarse(UDT_Group g, int n) =>
+    bool coarse = false
+    int total = math.min(g.candles.size(), n)
+    if total > 0
+        for i = 0 to total - 1
+            HTF_Footprint_Candle c = g.candles.get(i)
+            if c.partial or c.fallback_samples > 0
+                coarse := true
+                break
+    coarse
+
+if barstate.islast
+    store.clean()
+    UDT_Palette palette = new_palette(theme_bull_color, theme_bear_color)
+
+    // Projected footprints first so they get drawing priority
+    if g1_proj > 0
+        render_htf_group(group_1, g1_proj, hvf_offset, rows_g1, palette, store)
+    if g2_proj > 0
+        render_htf_group(group_2, g2_proj, hvf_offset + (g1_proj > 0 ? g1_proj * UNIT_W + hvf_group_margin : 0), rows_g2, palette, store)
+
+    if g1_active and hvf_g1_map
+        draw_mapped_group(group_1, false, store)
+    if g2_active and hvf_g2_map
+        draw_mapped_group(group_2, true, store)
+
+    if hvf_show_zones
+        int used = g1_active ? draw_group_zones(group_1, store, last_bar_index, hvf_max_zones) : 0
+        if g2_active
+            draw_group_zones(group_2, store, last_bar_index, hvf_max_zones - used)
+
+    array<string> warns = array.new<string>()
+    if hvf_g1_show and not g1_htf_ok
+        warns.push("Group I HTF (" + tf_format(hvf_g1_tf) + ") is below the chart TF - group disabled")
+    if hvf_g2_show and not g2_htf_ok
+        warns.push("Group II HTF (" + tf_format(hvf_g2_tf) + ") is below the chart TF - group disabled")
+    if g1_ltf_bad or g2_ltf_bad
+        warns.push("Manual LTF source > chart TF - using chart TF (coarser)")
+    if cum_volume == 0
+        warns.push("No volume on this symbol (NSE indices have none) - use futures, e.g. NIFTY1!")
+    if proj_cut
+        warns.push("Only " + str.tostring(total_proj) + " projected candle(s) fit the 500-bar future limit")
+    if rows_cut
+        warns.push("Rows reduced to " + str.tostring(row_cap) + " to stay within drawing limits")
+    if has_coarse(group_1, g1_proj) or has_coarse(group_2, g2_proj)
+        warns.push("~ coarse: some candles lack full LTF history (see candle tooltip)")
+    if warns.size() > 0
+        draw_warning_table(warns)
+
+// # ========================================================================= #
+// # |   Prior Period Levels & Alerts   | #
+// # ========================================================================= #
+
+// Break the plotted line at each new period so levels step cleanly
+bool level_break = g1_new_bar or not hvf_show_prior or not g1_active
+plot(level_break ? na : prior_poc, "Prior POC", color = hvf_poc_color, linewidth = hvf_prior_width, style = plot.style_linebr)
+plot(level_break ? na : prior_vah, "Prior VAH", color = hvf_va_color, linewidth = hvf_prior_width, style = plot.style_linebr)
+plot(level_break ? na : prior_val, "Prior VAL", color = hvf_va_color, linewidth = hvf_prior_width, style = plot.style_linebr)
+
+bool levels_ok   = g1_active and not na(prior_poc) and not g1_new_bar
+bool x_poc       = ta.cross(close, prior_poc)
+bool x_above_vah = ta.crossover(close, prior_vah)
+bool x_below_vah = ta.crossunder(close, prior_vah)
+bool x_above_val = ta.crossover(close, prior_val)
+bool x_below_val = ta.crossunder(close, prior_val)
+
+alertcondition(levels_ok and x_poc, "Prior POC Cross", "{{ticker}} crossed prior HTF POC at {{close}} | TF: {{interval}}")
+alertcondition(levels_ok and x_above_vah, "Breakout Above Prior VAH", "{{ticker}} closed above prior HTF VAH (acceptance higher) at {{close}} | TF: {{interval}}")
+alertcondition(levels_ok and x_below_val, "Breakdown Below Prior VAL", "{{ticker}} closed below prior HTF VAL (acceptance lower) at {{close}} | TF: {{interval}}")
+alertcondition(levels_ok and x_below_vah, "Re-entry Into Value From Above", "{{ticker}} re-entered prior value area from above at {{close}} - watch POC/VAL (80% rule) | TF: {{interval}}")
+alertcondition(levels_ok and x_above_val, "Re-entry Into Value From Below", "{{ticker}} re-entered prior value area from below at {{close}} - watch POC/VAH (80% rule) | TF: {{interval}}")
+
+// # ========================================================================= #
+// # |   Brand   | #
+// # ========================================================================= #
+
+if barstate.isfirst and general_brand_show == false
+    var table brand = table.new(position.bottom_right, 1, 1, bgcolor = chart.bg_color)
+    table.cell(brand, 0, 0, "Based on © CandelaCharts", text_color = colors_gray, text_halign = text.align_center, text_size = text_size(general_text), text_font_family = font_style(general_font))

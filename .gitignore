@@ -1,0 +1,40 @@
+# Credentials and local environment files
+.env
+.env.*
+!/.env.example
+*.pem
+*.key
+
+# Local runtime state and generated data
+.atsa/
+db/
+logs/
+reports/
+signal_history/
+.bot.lock
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.pkl
+*.zip
+
+# Python environments, caches, and compiled files
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+*.nbi
+*.nbc
+
+# Node dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/

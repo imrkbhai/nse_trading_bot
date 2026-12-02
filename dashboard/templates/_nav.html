@@ -1,0 +1,138 @@
+{#- Shared top navigation + live status strip. Included by every dashboard page. -#}
+{%- set gn_links = [
+  ("/market", "Market", "bi-activity"),
+  ("/heatmap", "Heatmap", "bi-grid-3x3-gap-fill"),
+  ("/picks", "Intraday Picks", "bi-bullseye"),
+  ("/", "Signals", "bi-bar-chart-line"),
+  ("/fno", "FNO", "bi-graph-up-arrow"),
+  ("/performance", "Performance", "bi-trophy"),
+  ("/ai-lens", "AI Lens", "bi-eye"),
+  ("/ai-research", "AI Research", "bi-cpu"),
+  ("/forex", "Forex · Gold · Crypto", "bi-globe2"),
+  ("/chart", "Charts", "bi-graph-up"),
+  ("/terminal", "Terminal", "bi-terminal"),
+] -%}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  .gn-bar { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 12px;
+            background: #0b0d12; border-bottom: 1px solid #1e2230; font: 13px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif;
+            position: relative; z-index: 1000; }
+  .gn-brand { font-weight: 700; color: #e6edf3; margin-right: 10px; white-space: nowrap; text-decoration: none; }
+  .gn-link { color: #8b949e; text-decoration: none; padding: 4px 9px; border-radius: 6px; white-space: nowrap; }
+  .gn-link:hover { color: #e6edf3; background: #161b22; }
+  .gn-link.gn-active { color: #fff; background: #1f6feb33; box-shadow: inset 0 -2px 0 #388bfd; }
+  .gn-status { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .gn-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+             background: #161b22; border: 1px solid #262c38; color: #c9d1d9; font-size: 12px; white-space: nowrap; }
+  .gn-dot { width: 7px; height: 7px; border-radius: 50%; background: #6e7681; }
+  .gn-ok .gn-dot { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+  .gn-warn .gn-dot { background: #d29922; }
+  .gn-bad .gn-dot { background: #f85149; }
+  .gn-bad { border-color: #f8514966; }
+  .gn-clock { color: #8b949e; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .gn-watch-count { color: #c9d1d9; font-size: 10px; }
+  @media (max-width: 900px) { .gn-link span { display: none; } .gn-status .gn-hide-sm { display: none; } }
+</style>
+<header class="gn-bar" id="gnBar">
+  <a class="gn-brand" href="/">📈 NSE Bot</a>
+  {%- for href, label, icon in gn_links %}
+  <a class="gn-link{% if request.path == href or (href == "/chart" and request.path == "/pine-chart") %} gn-active{% endif %}" href="{{ href }}" title="{{ label }}"><i class="bi {{ icon }}"></i> <span>{{ label }}</span></a>
+  {%- endfor %}
+  <div class="gn-status">
+    <span class="gn-pill" id="gnMarket" title="NSE cash market (holiday-aware)"><span class="gn-dot"></span><b>—</b></span>
+    <span class="gn-pill" id="gnToken" title="Fyers access token"><span class="gn-dot"></span>Token —</span>
+    <span class="gn-pill" id="gnFyers" title="Fyers API requests used today"><span class="gn-dot"></span>Fyers —</span>
+    <span class="gn-pill gn-hide-sm" id="gnScan" title="Last scanner cycle"><span class="gn-dot"></span>Scan —</span>
+    <span class="gn-pill gn-hide-sm" id="gnTrack" title="Outcome tracker: open trades"><span class="gn-dot"></span>Open —</span>
+    <span class="gn-clock" id="gnClock"></span>
+  </div>
+</header>
+<script>
+(function () {
+  // Remote access: remember ?token= and attach it to same-origin write requests.
+  try {
+    const p = new URLSearchParams(location.search).get('token');
+    if (p) localStorage.setItem('dashToken', p);
+    const t = localStorage.getItem('dashToken');
+    if (t && !window.__gnFetchPatched) {
+      const orig = window.fetch.bind(window);
+      window.fetch = (url, opts = {}) => {
+        const method = (opts.method || 'GET').toUpperCase();
+        const sameOrigin = typeof url === 'string' && (url.startsWith('/') || url.startsWith(location.origin));
+        if (method !== 'GET' && sameOrigin) {
+          opts = { ...opts, headers: new Headers(opts.headers || {}) };
+          opts.headers.set('X-Dashboard-Token', t);
+        }
+        return orig(url, opts);
+      };
+      window.__gnFetchPatched = true;
+    }
+  } catch (e) { /* storage disabled */ }
+
+  const $ = id => document.getElementById(id);
+  function pill(el, cls, html) {
+    if (!el) return;
+    el.classList.remove('gn-ok', 'gn-warn', 'gn-bad');
+    if (cls) el.classList.add(cls);
+    el.innerHTML = '<span class="gn-dot"></span>' + html;
+  }
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function tick() {
+    const el = $('gnClock');
+    if (el) el.textContent = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST';
+  }
+
+  async function health() {
+    try {
+      const r = await fetch('/api/health', { cache: 'no-store' });
+      if (r.status === 404) {  // standalone runner (forex_main / fno_main) without the main bot
+        const st = document.querySelector('.gn-status');
+        if (st) st.style.display = 'none';
+        return;
+      }
+      if (!r.ok) throw new Error(r.status);
+      const h = await r.json();
+      const m = h.market || {};
+      const mCls = m.phase === 'open' ? 'gn-ok' : (m.phase === 'pre_open' ? 'gn-warn' : (m.phase === 'holiday' ? 'gn-bad' : ''));
+      let mTitle = m.label || '';
+      if (m.next_holiday) mTitle += ' · next holiday ' + m.next_holiday.date + ' (' + m.next_holiday.name + ')';
+      pill($('gnMarket'), mCls, '<b>' + esc(m.label || '—') + '</b>');
+      $('gnMarket').title = mTitle;
+
+      const t = h.token || {};
+      const hrs = t.hours_left;
+      const tCls = t.status === 'expired' || t.expired ? 'gn-bad' : (hrs != null && hrs < 12) ? 'gn-warn' : (t.status === 'ok' || hrs != null) ? 'gn-ok' : 'gn-warn';
+      const tTxt = t.status === 'expired' || t.expired ? 'Token expired'
+        : hrs != null ? 'Token ' + (hrs >= 1 ? Math.floor(hrs) + 'h' : Math.max(1, Math.round(hrs * 60)) + 'm') + ' left'
+        : (t.status === 'ok' ? 'Token OK' : 'Token ?');
+      pill($('gnToken'), tCls, tTxt);
+      $('gnToken').title = t.status === 'expired' || t.expired ? (t.message || 'Run python auth_fyers.py and restart')
+        : t.expires_at ? 'Fyers token expires ' + new Date(t.expires_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'Fyers access token';
+
+      const u = h.fyers_usage;
+      if (u) {
+        const pct = u.count / u.limit * 100;
+        const uCls = u.limit_hit || pct >= 95 ? 'gn-bad' : pct >= 80 ? 'gn-warn' : 'gn-ok';
+        pill($('gnFyers'), uCls, u.limit_hit ? 'Fyers limit reached'
+          : 'Fyers ' + u.count.toLocaleString('en-IN') + ' / ' + u.limit.toLocaleString('en-IN'));
+        $('gnFyers').title = u.limit_hit
+          ? 'Fyers daily request limit reached — live data resumes after midnight IST'
+          : `Fyers API requests this bot made today: ${pct.toFixed(0)}% of the ${u.limit.toLocaleString('en-IN')}/day plan limit`;
+      }
+
+      const s = h.scanner || {};      pill($('gnScan'), s.running ? 'gn-warn' : (s.last_scan && s.last_scan !== '—' ? 'gn-ok' : ''),
+           s.running ? 'Scanning…' : 'Scan ' + esc(s.last_scan || '—'));
+
+      const tr = h.tracker;
+      if (tr) pill($('gnTrack'), tr.error ? 'gn-bad' : 'gn-ok', 'Open ' + esc(tr.open ?? '—'));
+      else pill($('gnTrack'), '', h.db ? 'Tracker off' : 'No history');
+    } catch (e) {
+      pill($('gnMarket'), 'gn-bad', '<b>Server offline</b>');
+    }
+  }
+  tick(); health();
+  setInterval(tick, 1000);
+  setInterval(() => { if (!document.hidden) health(); }, 20000);
+})();
+</script>

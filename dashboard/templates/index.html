@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>NSE Signal Scanner</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:      #0d1117;
+      --surface: #161b22;
+      --border:  #30363d;
+      --text:    #e6edf3;
+      --muted:   #8b949e;
+      --green:   #3fb950;
+      --red:     #f85149;
+      --yellow:  #d29922;
+      --blue:    #58a6ff;
+    }
+    * { box-sizing: border-box; }
+    body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+
+    /* Header */
+    .navbar { background: var(--surface) !important; border-bottom: 1px solid var(--border); }
+    .navbar-brand { font-weight: 700; font-size: 1.2rem; letter-spacing: .5px; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .status-dot.running  { background: var(--green); box-shadow: 0 0 6px var(--green); animation: pulse 1.5s infinite; }
+    .status-dot.idle     { background: var(--yellow); }
+    .status-dot.offline  { background: var(--red); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+    /* Stat cards */
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; }
+    .stat-card .label { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+    .stat-card .value { font-size: 2rem; font-weight: 700; line-height: 1.1; margin-top: 4px; }
+    .stat-card .value.green { color: var(--green); }
+    .stat-card .value.red   { color: var(--red);   }
+    .stat-card .value.blue  { color: var(--blue);  }
+
+    /* Table */
+    .signal-table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .signal-table-wrap table { margin: 0; }
+    .table { color: var(--text); }
+    .table thead th { background: #1c2128; color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .7px; border-color: var(--border); padding: 12px 16px; }
+    .table tbody td { border-color: var(--border); padding: 10px 16px; vertical-align: middle; font-size: .9rem; }
+    .table tbody tr:hover { background: rgba(255,255,255,.03); }
+    tr.new-row { animation: fadeIn .5s ease; }
+    @keyframes fadeIn { from{opacity:0; transform:translateY(-6px)} to{opacity:1; transform:none} }
+
+    /* Badges */
+    .badge-buy  { background: rgba(63,185,80,.15); color: var(--green); border: 1px solid rgba(63,185,80,.4); font-weight: 600; padding: 4px 10px; border-radius: 20px; }
+    .badge-sell { background: rgba(248,81,73,.15);  color: var(--red);   border: 1px solid rgba(248,81,73,.4); font-weight: 600; padding: 4px 10px; border-radius: 20px; }
+
+    /* Confidence bar */
+    .conf-bar-wrap { width: 90px; }
+    .conf-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .conf-bar-fill { height: 100%; border-radius: 3px; transition: width .4s; }
+    .conf-label { font-size: .75rem; color: var(--muted); margin-top: 2px; }
+
+    /* Toast */
+    .toast-container { position: fixed; top: 70px; right: 16px; z-index: 9999; }
+    .toast { background: var(--surface); border: 1px solid var(--border); color: var(--text); min-width: 280px; }
+    .toast-buy  { border-left: 3px solid var(--green) !important; }
+    .toast-sell { border-left: 3px solid var(--red)   !important; }
+
+    /* Misc */
+    .table-section-title { font-size: .8rem; color: var(--muted); padding: 12px 16px 4px; border-bottom: 1px solid var(--border); }
+    .empty-state { text-align: center; padding: 60px 0; color: var(--muted); }
+    .empty-state i { font-size: 3rem; display: block; margin-bottom: 12px; }
+    .reasons-text { font-size: .78rem; color: var(--muted); max-width: 260px; }
+    .price-col { font-weight: 600; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+{% include "_nav.html" %}
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark px-3">
+  <span class="navbar-brand">
+    <i class="bi bi-bar-chart-line-fill me-2" style="color:var(--blue)"></i>NSE Signal Scanner
+  </span>
+  <div class="d-flex align-items-center gap-3">
+    <a class="btn btn-sm btn-outline-secondary" href="/api/signals/export.csv?range=30d" title="Download the last 30 days of signals and outcomes"><i class="bi bi-download"></i> Export CSV</a>
+    <button class="btn btn-sm btn-outline-success" onclick="forceScan()" title="Run a real scan now (bypasses market hours)">
+      <i class="bi bi-search"></i> Force Scan
+    </button>
+    <button class="btn btn-sm btn-outline-warning" onclick="sendDemo()" title="Inject 5 fake signals to preview dashboard">
+      <i class="bi bi-play-circle"></i> Demo Signals
+    </button>
+    <span id="scannerStatus">
+      <span class="status-dot offline" id="statusDot"></span>
+      <span id="statusText" class="small">Connecting…</span>
+    </span>
+    <span class="text-muted small" id="lastScanTime"></span>
+  </div>
+</nav>
+
+<!-- Toast container -->
+<div class="toast-container" id="toastContainer"></div>
+
+<div class="container-fluid px-4 py-4">
+
+  {% set ctx_compact = true %}
+  {% include "_context_panel.html" %}
+
+  <section class="mb-4" aria-labelledby="marketHealthTitle">
+    <div class="d-flex align-items-center justify-content-between mb-2">
+      <h2 class="h5 mb-0" id="marketHealthTitle"><i class="bi bi-heart-pulse me-2"></i>Market health</h2>
+      <span class="text-muted small" id="marketHealthUpdated">Checking providers…</span>
+    </div>
+    <div class="row g-3" id="marketHealthGrid" aria-live="polite">
+      <div class="col-12"><div class="stat-card text-muted">Loading provider status…</div></div>
+    </div>
+  </section>
+
+  {% set kronos_input = true %}
+  {% set kronos_default = "RELIANCE" %}
+  {% include "_kronos_bar.html" %}
+
+  <!-- Stat cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3 col-xl-2">
+      <div class="stat-card">
+        <div class="label">Total Signals</div>
+        <div class="value blue" id="statTotal">0</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3 col-xl-2">
+      <div class="stat-card">
+        <div class="label">BUY</div>
+        <div class="value green" id="statBuy">0</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3 col-xl-2">
+      <div class="stat-card">
+        <div class="label">SELL</div>
+        <div class="value red" id="statSell">0</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3 col-xl-2">
+      <div class="stat-card">
+        <div class="label">Scans Run</div>
+        <div class="value" id="statScans">0</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3 col-xl-2">
+      <div class="stat-card">
+        <div class="label">Symbols</div>
+        <div class="value" id="statSymbols">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Signal table -->
+  <div class="signal-table-wrap">
+    <div class="table-section-title d-flex justify-content-between align-items-center">
+      <span><i class="bi bi-activity me-1"></i> Live Signals (latest 200)</span>
+      <button class="btn btn-sm btn-outline-secondary" onclick="clearTable()">
+        <i class="bi bi-trash3"></i> Clear
+      </button>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover mb-0" id="signalTable">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Symbol</th>
+            <th>Signal</th>
+            <th>Price ₹</th>
+            <th>Target ₹</th>
+            <th>Stop Loss ₹</th>
+            <th>RSI</th>
+            <th>Volume</th>
+            <th>Confidence</th>
+            <th>Outcome</th>
+            <th>Reasons</th>
+          </tr>
+        </thead>
+        <tbody id="signalBody">
+          <tr id="emptyRow">
+            <td colspan="11">
+              <div class="empty-state">
+                <i class="bi bi-hourglass-split"></i>
+                Waiting for first scan cycle…
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+{% include "_signal_drawer.html" %}
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const MAX_ROWS = 200;
+  let rowCount = 0;
+
+  // ── SSE connection ────────────────────────────────────────────────────────
+  function connectSSE() {
+    const es = new EventSource('/api/stream');
+
+    es.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'ping') return;
+      if (msg.type === 'init' || msg.type === 'status') {
+        updateStatus(msg.status || msg);
+      }
+      if (msg.type === 'signal') {
+        prependRow(msg.data, true);
+        showToast(msg.data);
+      }
+    };
+
+    es.onerror = () => {
+      setDot('offline', 'Reconnecting…');
+      setTimeout(connectSSE, 3000);
+      es.close();
+    };
+  }
+
+  // ── Load existing signals on page load ───────────────────────────────────
+  fetch('/api/signals')
+    .then(r => r.json())
+    .then(signals => signals.forEach(s => prependRow(s, false)));
+
+  fetch('/api/status')
+    .then(r => r.json())
+    .then(updateStatus);
+
+  connectSSE();
+
+  // ── Status update ─────────────────────────────────────────────────────────
+  function updateStatus(s) {
+    if (!s) return;
+    setDot(s.running ? 'running' : 'idle', s.running ? 'Scanning…' : 'Idle');
+    if (s.last_scan && s.last_scan !== '—')
+      document.getElementById('lastScanTime').textContent = 'Last scan: ' + s.last_scan;
+    document.getElementById('statTotal').textContent  = s.total_signals  ?? 0;
+    document.getElementById('statBuy').textContent    = s.buy_count       ?? 0;
+    document.getElementById('statSell').textContent   = s.sell_count      ?? 0;
+    document.getElementById('statScans').textContent  = s.scan_count      ?? 0;
+    document.getElementById('statSymbols').textContent= s.symbols_total   || '—';
+  }
+
+  function setDot(cls, text) {
+    const dot = document.getElementById('statusDot');
+    dot.className = 'status-dot ' + cls;
+    document.getElementById('statusText').textContent = text;
+  }
+
+  function healthAge(seconds) {
+    if (seconds == null) return 'No successful update recorded';
+    if (seconds < 60) return `Updated ${seconds}s ago`;
+    if (seconds < 3600) return `Updated ${Math.floor(seconds / 60)}m ago`;
+    return `Updated ${Math.floor(seconds / 3600)}h ago`;
+  }
+
+  async function refreshMarketHealth() {
+    try {
+      const response = await fetch('/api/health', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Health endpoint returned ${response.status}`);
+      const health = await response.json();
+      const providers = health.providers || {};
+      const scanner = health.scanner || {};
+      const cards = [
+        ['Fyers · NSE', providers.fyers || {}, health.market && health.market.label || 'Market status unavailable'],
+        ['TradingView · Global', providers.global || {}, 'Forex, metals and global quotes'],
+        ['Scanner', { status: scanner.running ? 'running' : (scanner.last_scan && scanner.last_scan !== '—' ? 'ok' : 'unknown') },
+          scanner.running ? 'Scan in progress' : `Last scan: ${scanner.last_scan || 'not yet run'}`],
+        ['Database', { status: health.db ? 'ok' : 'error' }, health.db ? 'Signal history available' : 'Signal history unavailable'],
+      ];
+      const labels = { not_started: 'Not started', loading: 'Connecting', ok: 'Healthy', running: 'Running',
+        stale: 'Stale data', error: 'Error', unknown: 'Unknown' };
+      const classFor = (status) => status === 'ok' || status === 'running' ? 'green'
+        : status === 'error' ? 'red' : '';
+      document.getElementById('marketHealthGrid').innerHTML = cards.map(([name, provider, detail]) => {
+        const status = provider.status || 'unknown';
+        const info = provider.message || (provider.age_seconds != null ? healthAge(provider.age_seconds) : detail);
+        const secondary = provider.age_seconds != null ? `${healthAge(provider.age_seconds)} · ${detail}`
+          : (provider.message ? detail : '');
+        return `<div class="col-12 col-sm-6 col-xl-3"><div class="stat-card">
+          <div class="label">${esc(name)}</div>
+          <div class="value ${classFor(status)}" style="font-size:1.25rem">${esc(labels[status] || status)}</div>
+          <div class="small text-muted mt-2">${esc(info)}</div>
+          ${secondary ? `<div class="small text-muted">${esc(secondary)}</div>` : ''}
+        </div></div>`;
+      }).join('');
+      document.getElementById('marketHealthUpdated').textContent =
+        `Checked ${new Date(health.time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`;
+    } catch (error) {
+      document.getElementById('marketHealthUpdated').textContent = 'Health check failed';
+      document.getElementById('marketHealthGrid').innerHTML =
+        `<div class="col-12"><div class="stat-card text-danger">${esc(error.message)}</div></div>`;
+    }
+  }
+
+  refreshMarketHealth();
+  setInterval(() => { if (!document.hidden) refreshMarketHealth(); }, 20000);
+
+  // ── Signal row ────────────────────────────────────────────────────────────
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function prependRow(s, animate) {
+    const emptyRow = document.getElementById('emptyRow');
+    if (emptyRow) emptyRow.remove();
+
+    const tbody = document.getElementById('signalBody');
+    if (tbody.rows.length >= MAX_ROWS) tbody.deleteRow(-1);
+
+    const isBuy = s.signal === 'BUY';
+    const conf  = parseFloat(s.confidence || 0).toFixed(1);
+    const confColor = conf >= 80 ? '#3fb950' : conf >= 65 ? '#d29922' : '#8b949e';
+    const reasons = esc((s.reasons || []).join(' · ') || '—');
+    const time = s.time ? s.time.substring(0, 19).replace('T',' ') : new Date().toTimeString().substring(0, 8);
+    const outcome = esc(s.outcome || (s.status === 'OPEN' ? 'OPEN' : ''));
+    const won = /WIN|TARGET|PARTIAL/.test(outcome), lost = /LOSS|STOP/.test(outcome);
+    const outcomeStyle = won ? 'color:var(--green);font-weight:600' : lost ? 'color:var(--red);font-weight:600' : 'color:var(--muted)';
+    const rTxt = s.r_multiple != null ? ` (${s.r_multiple > 0 ? '+' : ''}${Number(s.r_multiple).toFixed(2)}R)` : '';
+    const srcTag = s.source && s.source !== 'equity' ? ` <span class="badge bg-secondary">${esc(s.source)}</span>` : '';
+
+    const tr = document.createElement('tr');
+    if (animate) tr.classList.add('new-row');
+    if (s.id) { tr.classList.add('sd-clickable'); tr.title = 'Click for chart & details'; tr.onclick = () => openSignal(s.id); }
+    tr.innerHTML = `
+      <td class="text-muted small">${time}</td>
+      <td><strong>${esc(s.symbol)}</strong>${srcTag}</td>
+      <td><span class="${isBuy ? 'badge-buy' : 'badge-sell'}">${esc(s.signal)}</span></td>
+      <td class="price-col">₹${fmt(s.price)}</td>
+      <td class="price-col" style="color:var(--green)">₹${fmt(s.target)}</td>
+      <td class="price-col" style="color:var(--red)">₹${fmt(s.stop_loss)}</td>
+      <td>${parseFloat(s.rsi_value||0).toFixed(1)}</td>
+      <td>${parseFloat(s.volume_ratio||0).toFixed(1)}x</td>
+      <td>
+        <div class="conf-bar-wrap">
+          <div class="conf-bar">
+            <div class="conf-bar-fill" style="width:${conf}%;background:${confColor}"></div>
+          </div>
+          <div class="conf-label">${conf}%</div>
+        </div>
+      </td>
+      <td style="${outcomeStyle}" class="small">${outcome || '—'}${rTxt}</td>
+      <td class="reasons-text">${reasons}</td>
+    `;
+    tbody.insertBefore(tr, tbody.firstChild);
+    rowCount++;
+  }
+
+  function fmt(n) {
+    return parseFloat(n||0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+  }
+
+  // ── Toast notification ────────────────────────────────────────────────────
+  function showToast(s) {
+    const isBuy = s.signal === 'BUY';
+    const id = 'toast-' + Date.now();
+    const html = `
+      <div id="${id}" class="toast toast-${isBuy?'buy':'sell'} align-items-center border-0 show mb-2" role="alert">
+        <div class="d-flex">
+          <div class="toast-body py-2 px-3">
+            <strong class="${isBuy?'text-success':'text-danger'}">${s.signal} — ${s.symbol}</strong>
+            <div class="small text-muted">₹${fmt(s.price)} · Conf: ${parseFloat(s.confidence||0).toFixed(1)}%</div>
+          </div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+      </div>`;
+    const container = document.getElementById('toastContainer');
+    container.insertAdjacentHTML('afterbegin', html);
+    setTimeout(() => { const el = document.getElementById(id); if(el) el.remove(); }, 6000);
+  }
+
+  // ── Plain-text message toast (for actions, not signals) ───────────────────
+  function showMessage(text, type='success') {
+    const border = type === 'danger' ? 'var(--red)' : 'var(--green)';
+    const id = 'toast-' + Date.now();
+    const html = `
+      <div id="${id}" class="toast align-items-center border-0 show mb-2" role="alert"
+           style="border-left:3px solid ${border} !important">
+        <div class="d-flex">
+          <div class="toast-body py-2 px-3">${text}</div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+      </div>`;
+    const container = document.getElementById('toastContainer');
+    container.insertAdjacentHTML('afterbegin', html);
+    setTimeout(() => { const el = document.getElementById(id); if(el) el.remove(); }, 4000);
+  }
+
+  function clearTable() {
+    const tbody = document.getElementById('signalBody');
+    tbody.innerHTML = '<tr id="emptyRow"><td colspan="11"><div class="empty-state"><i class="bi bi-hourglass-split"></i>Waiting for signals…</div></td></tr>';
+    rowCount = 0;
+  }
+
+  function forceScan() {
+    fetch('/api/scan/now', {method:'POST'})
+      .then(r => r.json())
+      .then(d => {
+        if (d.ok) showMessage('Scan started!', 'success');
+        else showMessage('Error: ' + (d.error||'unknown'), 'danger');
+      })
+      .catch(err => showMessage('Scan failed: ' + err, 'danger'));
+  }
+
+  function sendDemo() {
+    fetch('/api/demo', {method:'POST'})
+      .then(r => r.json())
+      .then(() => fetch('/api/status').then(r=>r.json()).then(updateStatus));
+  }
+</script>
+</body>
+</html>
