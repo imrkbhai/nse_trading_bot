@@ -203,6 +203,15 @@ console.log('each script runs in its own worker');
     && Number.isFinite(pine.r.plots[0].values[299]) && pine.r.markers.length > 0
     && pine.r.fills.length === 1 && pine.r.hlines.length === 1,
   pine.ok ? `plots=${pine.r.plots.length} fills=${pine.r.fills.length} hlines=${pine.r.hlines.length} markers=${pine.r.markers.length}` : pine.e.message);
+  const pineSecurity = await settle(engine().run(`//@version=6
+    indicator("Higher timeframes")
+    plot(request.security(syminfo.tickerid, "15", close))
+    lower = request.security_lower_tf(syminfo.tickerid, "1", close)
+    plot(array.size(lower))`.replace(/^    /gm, ''), bars, {}, {
+    language: 'pine', tfSec: 3600, symbol: 'TEST:SYMBOL',
+  }, 'pine-worker'));
+  check('PineTS security requests receive the chart symbol and timeframe', pineSecurity.ok && pineSecurity.r.plots.length === 2,
+    pineSecurity.ok ? `plots=${pineSecurity.r.plots.length}` : pineSecurity.e.message);
   check('PineTS strategies produce a sanitized tester report', pine.ok && pine.r.meta.strategy
     && pine.r.strategy.props.initialCapital === 5000 && pine.r.strategy.trades.length > 0
     && pine.r.strategy.equity.length === bars.length,
@@ -229,7 +238,7 @@ console.log('each script runs in its own worker');
   const quickMs = performance.now() - t0;
   check('a script stuck in a loop doesn\'t hold up the others', quick.ok && quickMs < 2000, `${quickMs.toFixed(0)} ms`);
   const loop = await stuck;
-  check('...and is stopped after 3 seconds', !loop.ok && /^Stopped/.test(loop.e.message), loop.ok ? 'ran' : loop.e.message);
+  check('...and is stopped after 10 seconds', !loop.ok && /^Stopped/.test(loop.e.message), loop.ok ? 'ran' : loop.e.message);
   const after = await settle(engine().run(`indicator('Loop'); plot(close);`, bars, {}, {}, 'loop'));
   check('...after which its worker is restarted', after.ok);
 

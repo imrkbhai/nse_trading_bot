@@ -263,6 +263,27 @@ body[data-resizing] .cell { pointer-events: none; }
 }
 .chart-host.shift-measuring, .chart-host.shift-measuring * { cursor: crosshair !important; }
 
+/* Price-axis quick actions: only the plus intercepts input, not the native scale label. */
+.price-axis-actions {
+  position: absolute; z-index: 5; display: flex; align-items: center; height: 24px;
+  pointer-events: none; color: #FFF; background: #181A1E; border-radius: 3px;
+  font-size: 12px; font-variant-numeric: tabular-nums; user-select: none;
+}
+.price-axis-add { width: 28px; height: 24px; display: grid; place-items: center; padding: 0; pointer-events: auto; }
+.price-axis-add:hover, .price-axis-add[aria-expanded="true"] { background: #3A3D43; }
+.price-axis-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.price-axis-actions svg, .price-axis-menu svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.price-axis-value { padding: 0 5px; text-align: right; overflow: hidden; white-space: nowrap; }
+.price-axis-guide { position: absolute; z-index: 3; height: 0; border-top: 1px dashed var(--muted); opacity: .65; pointer-events: none; }
+.price-axis-menu { min-width: 0; width: max-content; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+.price-axis-menu > button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 8px 12px;
+  text-align: left; border-radius: 5px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.price-axis-menu > button:hover, .price-axis-menu > button:focus-visible { background: var(--panel-2); outline: none; }
+.price-axis-menu > button + button { border-top: 1px solid var(--border); }
+.price-axis-menu span { min-width: 0; }
+
 /* "Go to the latest candle" (chart-view.js updateToLatest), in the corner of the price pane. */
 .to-latest {
   position: absolute; z-index: 5; width: 30px; height: 30px; display: grid; place-items: center;
@@ -745,6 +766,11 @@ body.popout .hide-popout { display: none; }
 }
 .field:focus, .field-btn:focus { outline: none; border-color: var(--accent); }
 .field-btn { font-weight: 700; cursor: pointer; }
+.alert-line-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 4px 0; border: 0; }
+.alert-line-fields legend { padding: 0 0 6px; color: var(--text-strong); font-weight: 600; }
+.alert-line-fields input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.alert-line-fields input[type="color"] { width: 48px; height: 30px; padding: 2px; cursor: pointer; }
+.alert-line-fields :disabled { opacity: .45; cursor: default; }
 .form-note { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 .form-note code { font: 11.5px var(--mono); color: var(--accent-text); }
 .settings-card { width: min(520px, 100%); }
@@ -792,6 +818,57 @@ body.popout .hide-popout { display: none; }
 .pop-field input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 .pop-note { color: var(--muted); margin: 0 0 10px; }
 .pop-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+/* Real script settings (script-settings.js). Only metadata-rich scripts opt into the wider panel. */
+#ind-settings { max-width: calc(100vw - 24px); max-height: min(80vh, calc(100dvh - 24px)); overflow-x: hidden; overscroll-behavior: contain; }
+#ind-settings .pop-title, #ind-settings .pop-field > span { min-width: 0; overflow-wrap: anywhere; }
+#ind-settings .pop-field input, #ind-settings .pop-field select, #ind-settings .pop-field textarea { min-width: 0; max-width: 100%; }
+#ind-settings .pop-field input[type="time"], #ind-settings .pop-field textarea {
+  width: 110px; padding: 5px 8px; background: var(--bg); color: var(--text-strong);
+  border: 1px solid var(--border); border-radius: var(--radius); font: inherit;
+}
+#ind-settings .pop-field input[type="time"] { height: 32px; font-variant-numeric: tabular-nums; }
+#ind-settings .ss-textarea { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+#ind-settings .ss-textarea textarea { width: 100%; min-height: 100px; resize: vertical; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#ind-settings input[type="color"]::-webkit-color-swatch-wrapper { padding: 3px; }
+#ind-settings input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 2px; }
+#ind-settings input[type="color"]::-moz-color-swatch { border: 0; border-radius: 2px; }
+#ind-settings input:focus-visible, #ind-settings select:focus-visible, #ind-settings textarea:focus-visible, #ind-settings button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent);
+}
+#ind-settings [aria-invalid="true"] { border-color: var(--down); }
+.ss-sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+#ind-settings.script-settings-grouped { width: min(620px, calc(100vw - 24px)); padding: 16px; }
+.script-settings-grouped .pop-title { margin-bottom: 4px; font-size: 15px; }
+.script-settings-grouped .ss-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.script-settings-grouped .ss-group > legend {
+  width: 100%; margin: 0 0 10px; padding: 16px 0 7px; border-bottom: 1px solid var(--border);
+  color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; overflow-wrap: anywhere;
+}
+.script-settings-grouped .ss-ungrouped { padding-top: 10px; }
+.script-settings-grouped .ss-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; margin-bottom: 10px; }
+.script-settings-grouped .ss-row > .ss-field { flex: 1 1 200px; min-width: 0; margin: 0; }
+.script-settings-grouped .ss-row > .ss-textarea { flex-basis: 100%; }
+/* Standalone enum values (time zones/history/extension modes) must not inherit the 110px numeric-field width. */
+#ind-settings.script-settings-grouped .ss-row:not(.ss-inline) select { width: 240px; max-width: 68%; }
+.script-settings-grouped .ss-inline { padding: 6px 8px; border-radius: var(--radius); background: var(--bg); }
+.script-settings-grouped .ss-inline > .ss-field { flex: 0 1 auto; gap: 6px; }
+.script-settings-grouped .ss-inline > .ss-bool { flex-direction: row-reverse; justify-content: flex-end; }
+.script-settings-grouped .ss-inline > .ss-bool:first-child { flex: 1 1 80px; }
+.script-settings-grouped .ss-inline > .ss-text, .script-settings-grouped .ss-inline > .ss-number,
+.script-settings-grouped .ss-inline > .ss-select { flex: 1 1 120px; }
+.script-settings-grouped .ss-inline > .ss-textarea { flex: 1 1 100%; }
+#ind-settings.script-settings-grouped input[type="color"] { flex: none; width: 36px; height: 30px; border-color: var(--border); }
+#ind-settings.script-settings-grouped input[type="checkbox"] { flex: none; width: 17px; height: 17px; margin: 0; }
+#ind-settings.script-settings-grouped .pop-actions { position: sticky; bottom: -16px; margin-top: 14px; padding: 10px 0 2px; background: var(--panel); border-top: 1px solid var(--border); }
+@media (max-width: 420px) {
+  #ind-settings.script-settings-grouped { padding: 12px; }
+  .script-settings-grouped .ss-inline > .ss-bool:first-child { flex-basis: calc(100% - 56px); }
+  .script-settings-grouped .ss-inline > .ss-time { flex: 1 1 104px; }
+  .script-settings-grouped .ss-row:not(.ss-inline) > .ss-select { flex-direction: column; align-items: stretch; gap: 6px; }
+  #ind-settings.script-settings-grouped .ss-row:not(.ss-inline) select { width: 100%; max-width: 100%; }
+  #ind-settings.script-settings-grouped .ss-time input { width: 100%; }
+  #ind-settings.script-settings-grouped .pop-actions { bottom: -12px; }
+}
 /* The point editor (point-editor.js, issue #6): exact prices, dates and a label for a drawing. */
 .point-editor .pop-section:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
 .pe-field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }

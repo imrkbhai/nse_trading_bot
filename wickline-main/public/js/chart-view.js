@@ -8,6 +8,8 @@ import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
 import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
 import { ShiftDragMeasure } from './shift-measure.js';
+import { PriceAxisActions } from './price-axis-actions.js';
+import { alertLineStyle, alertAtCoordinate, ALERT_LINE_ID_PREFIX } from './alert-line-style.js';
 import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './entry-visibility.js';
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
@@ -15,7 +17,8 @@ import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from 
 import { BandFill, Countdown, TradeLines } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
-import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
+import { LIMITS, coerceParams, normalizeColorInput, safeColor, validInputKey } from './script-sanitize.js';
+import { positionSettingsPanel, readSettingsInput, renderSettingsInputs, settingsKeydown, settingsLayout } from './script-settings.js';
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
 import { createTemplates, drawingStyleOf, stylePatch } from './templates.js';
@@ -168,8 +171,8 @@ function normalizeIndicator(i) {
   if (i.type === 'script') {
     // The script declares its settings when it runs (applyScriptResult coerces them then); keep plain values.
     const params = {};
-    for (const [k, v] of Object.entries(i.params && typeof i.params === 'object' ? i.params : {})) {
-      if (/^in\d{1,3}$/.test(k) && (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string')) {
+    for (const [k, v] of Object.entries(i.params && typeof i.params === 'object' ? i.params : {}).slice(0, LIMITS.inputs)) {
+      if (validInputKey(k) && (typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean' || typeof v === 'string')) {
         params[k] = typeof v === 'string' ? v.slice(0, LIMITS.text) : v;
       }
     }
@@ -258,7 +261,7 @@ function plotColor(inst, plot) {
 }
 
 /** Turns a script run result into an indicator definition the chart understands. */
-function scriptDef(res) {
+export function scriptDef(res) {
   return {
     name: res.meta.name,
     short: res.meta.short || res.meta.name,
@@ -266,14 +269,16 @@ function scriptDef(res) {
     precision: res.meta.precision ?? undefined,
     script: true,
     strategy: !!res.meta.strategy,
+    inputsInLegend: res.meta.inputsInLegend !== false,
     params: res.inputs.map((i) => ({
       key: i.key, label: i.title, def: i.def,
       type: i.type === 'number' ? undefined : i.type,
       options: i.options,
+      group: i.group, inline: i.inline, hideLabel: i.hideLabel, tooltip: i.tooltip,
       min: i.min ?? -1e12, max: i.max ?? 1e12,
       step: i.step ?? (Number.isInteger(i.def) ? 1 : 0.01),
     })),
-    plots: res.plots.map((p) => ({ key: p.key, title: p.title, color: p.color, colorsArr: p.colors, type: p.type, width: p.width })),
+    plots: res.plots.map((p) => ({ key: p.key, title: p.title, color: p.color, colorsArr: p.colors, type: p.type, width: p.width, editable: p.editable !== false })),
     levels: res.hlines.map((h) => h.price),
     levelColors: res.hlines.map((h) => h.color),
     fills: res.fills.map((f) => ({ ...f, consts: res.consts })),
@@ -284,28 +289,34 @@ function scriptDef(res) {
 // Indicator settings popover (one shared element for all charts)
 // ---------------------------------------------------------------------------
 
-const settings = { el: null, view: null, id: null };
+const settings = { el: null, view: null, id: null, anchor: null };
 
 function initSettings() {
   if (settings.el) return;
   settings.el = document.getElementById('ind-settings');
   const onEdit = (e) => settings.view?.onSettingsInput(settings.id, e.target);
   settings.el.addEventListener('input', onEdit);
-  settings.el.addEventListener('change', (e) => { if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onEdit(e); });
+  settings.el.addEventListener('change', onEdit);
+  settings.el.addEventListener('keydown', (e) => settingsKeydown(e, settings.el, () => closeSettings(true)));
   settings.el.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'close') closeSettings();
+    if (act === 'close') closeSettings(true);
     if (act === 'defaults') settings.view?.resetIndicator(settings.id);
   });
   document.addEventListener('mousedown', (e) => {
     if (!settings.el.hidden && !settings.el.contains(e.target) && !e.target.closest('[data-act="settings"]')) closeSettings();
   });
+  window.addEventListener('resize', () => {
+    if (!settings.el.hidden && settings.anchor) positionSettingsPanel(settings.el, settings.anchor, { width: window.innerWidth, height: window.innerHeight });
+  });
 }
 
-export function closeSettings() {
+export function closeSettings(restoreFocus = false) {
   if (settings.el) settings.el.hidden = true;
+  if (restoreFocus && settings.anchor?.isConnected) settings.anchor.focus();
   settings.view = null;
   settings.id = null;
+  settings.anchor = null;
 }
 
 export const settingsOpen = () => !!settings.el && !settings.el.hidden;
@@ -315,7 +326,7 @@ export const settingsOpen = () => !!settings.el && !settings.el.hidden;
 export class ChartView {
   /**
    * hooks: onActivate, onChange, onStatus, onUpdate, onCrosshair, onToolChange, onMaximize,
-   *        onPopout, onSearch, onEditScript, onCreateAlert — each called with (view, ...)
+   *        onPopout, onSearch, onEditScript, onCreateAlert, onEditAlertLine — called with (view, ...)
    */
   constructor(host, state, hooks = {}) {
     initSettings();
@@ -415,6 +426,7 @@ export class ChartView {
     this.loadGen = 0;
     this.loadingOlder = false;
     this.lastCrosshair = null;
+    this.hoveredAlertId = null;
     this.live = new Map();      // indicator id -> entry
     this.unsubscribeScripts = scriptStore.onChange((id) => {
       for (const entry of this.live.values()) {
@@ -456,6 +468,7 @@ export class ChartView {
     VIEWS.add(this);
     this.bindEvents();
     this.rebuildSeries();
+    this.priceAxisActions = new PriceAxisActions(this);
     for (const c of this.state.compares) this.startCompare(c);
   }
 
@@ -540,6 +553,30 @@ export class ChartView {
     return { layer: this.drawings, host: this.chartEl, point };
   }
 
+  /** Hit a visible alert line/title/price label, without stealing drawing or trading gestures. */
+  alertLineHit(e) {
+    const d = this.drawings;
+    if (!this.hooks.onEditAlertLine || this.destroyed || this.rebuilding || this.replayPick || this.drag
+      || !this.main || !this.bars.length || d.key !== this.state.symbol || d.tool !== 'cursor'
+      || d.pending || d.drag || d.measuring || d.erasing || this.shiftMeasure?.session
+      || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.button != null && e.button > 0)
+      || !this.q('.overlay.loading').hidden || !this.q('.overlay.error').hidden) return null;
+    const pane = this.chart.panes()[0], paneEl = pane?.getHTMLElement();
+    if (!paneEl) return null;
+    const r = this.chartEl.getBoundingClientRect(), pr = paneEl.getBoundingClientRect();
+    const left = this.chart.priceScale('left').width(), right = left + this.chart.timeScale().width();
+    const x = e.clientX - r.left, y = e.clientY - pr.top;
+    if (!(x >= left && x <= right + this.chart.priceScale('right').width() && y >= 0 && y < pane.getHeight())) return null;
+    // Leave a title-sized strip plus the right scale available even when a drawing shares the level.
+    const label = x >= right - Math.max(60, this.chart.options().layout.fontSize * 6);
+    const a = alertAtCoordinate(this.alertList, this.state.symbol, y,
+      (price) => this.main.priceToCoordinate(price), label ? 12 : 6, this.hoveredAlertId);
+    if (!a) return null;
+    if (x < right && this.paperHit(y)) return null;
+    if (!label && d.hitTest(x - left, y)) return null; // ordinary drawing bodies retain priority
+    return { id: a.id, label };
+  }
+
   // --- events ----------------------------------------------------------------
   bindEvents() {
     this.shiftMeasure = new ShiftDragMeasure(this.chartEl, this.drawings, {
@@ -564,6 +601,7 @@ export class ChartView {
       down = { x: e.clientX, y: e.clientY };
       this.dragged = false;
       if (e.button !== 0) return;
+      if (this.alertLineHit(e)?.label) return; // a title click must not begin a co-located drawing drag
       const p = this.paneCoords(e);
       if (!p || this.replayPick) return;
       if (this.beginPaperDrag(p, e)) return;
@@ -594,15 +632,22 @@ export class ChartView {
       if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return; // a drag
       if (this.dragged) { this.dragged = false; return; }
       if (this.replayPick) { this.pickReplayAt(this.paneCoords(e)); return; }
+      const alert = this.alertLineHit(e);
+      if (alert) { e.preventDefault(); this.hooks.onEditAlertLine(this, alert.id); return; }
       this.drawings.handleClick({ point: this.paneCoords(e), shift: e.shiftKey });
     }, true);
 
     this.chart.subscribeCrosshairMove((param) => {
       if (this.rebuilding) return;
       const real = !!param.sourceEvent; // false when another chart moved our crosshair
+      if (real || !param.point) {
+        const id = param.hoveredObjectId;
+        this.hoveredAlertId = typeof id === 'string' && id.startsWith(ALERT_LINE_ID_PREFIX) ? id.slice(ALERT_LINE_ID_PREFIX.length) : null;
+      }
       if (real) this.drawings.handleMove(param);
       if (this.replayPick) this.movePick(param);
-      else if (real && !this.drag) this.chartEl.style.cursor = param.point && this.paperHit(param.point.y) ? 'ns-resize' : '';
+      else if (real && !this.drag) this.chartEl.style.cursor = param.point && this.paperHit(param.point.y) ? 'ns-resize'
+        : !param.sourceEvent.buttons && this.alertLineHit(param.sourceEvent) ? 'pointer' : '';
       this.updateLegend(param);
       this.positionPaneLegends();
       if (real || !param.point) this.hooks.onCrosshair?.(this, param);
@@ -885,6 +930,7 @@ export class ChartView {
 
   /** New theme colors: chart chrome always; series only when candle/line colors changed. */
   restyle(seriesChanged) {
+    this.priceAxisActions?.close();
     this.applyTheme();
     this.countdown.colors = { up: CANDLES.up, down: CANDLES.down };
     if (seriesChanged) this.rebuildSeries();
@@ -1271,6 +1317,8 @@ export class ChartView {
 
   /** Recreate every series in z-order: volume behind price, other overlays on top. */
   rebuildSeries() {
+    this.hoveredAlertId = null;
+    this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
     this.rebuilding = true;
     try {
@@ -1319,6 +1367,7 @@ export class ChartView {
   }
 
   setLogScale(on) {
+    this.priceAxisActions?.close();
     this.state.logScale = on;
     this.applyScaleMode();
     this.hooks.onChange?.(this);
@@ -1384,7 +1433,7 @@ export class ChartView {
     this.hooks.onChange?.(this);
   }
 
-  setTool(tool) { this.shiftMeasure.cancel(); this.drawings.setTool(tool); }
+  setTool(tool) { this.priceAxisActions?.close(); this.shiftMeasure.cancel(); this.drawings.setTool(tool); }
   cancelDrawing() { return this.drawings.cancel(); }
   deleteSelectedDrawing() { return this.drawings.deleteSelected(); }
   duplicateSelectedDrawing() { return this.drawings.duplicateSelected(); }
@@ -1392,7 +1441,7 @@ export class ChartView {
   redoDrawing() { return this.drawings.redo(); }
   clearDrawings() { this.drawings.clearAll(); }
 
-  setActive(on) { this.el.classList.toggle('active', on); }
+  setActive(on) { if (!on) this.priceAxisActions?.close(); this.el.classList.toggle('active', on); }
 
   /** Shows a crosshair at the given UTC time (from another chart), or hides it. */
   showCrosshairAt(utc) {
@@ -1420,10 +1469,16 @@ export class ChartView {
   applyAlertLines() {
     if (!this.main) return;
     for (const l of this.alertLines) { try { this.main.removePriceLine(l); } catch { /* gone */ } }
+    // Dense 1px dots merge visually at fractional DPI and under the hover guide.
+    // Keep the saved "dotted" id, but render separated, two-pixel dots for clear price levels.
+    const styles = { solid: LWC.LineStyle.Solid, dashed: LWC.LineStyle.Dashed, dotted: LWC.LineStyle.SparseDotted };
     this.alertLines = this.alertList
       .filter((a) => a.active && a.symbol === this.state.symbol)
-      .map((a) => this.main.createPriceLine({
-        price: a.price, color: '#FF9800', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: t('chart.alertLine'),
+      .map((a) => ({ alert: a, line: alertLineStyle(a.line) }))
+      .filter(({ line }) => line.visible)
+      .map(({ alert, line }) => this.main.createPriceLine({
+        id: `${ALERT_LINE_ID_PREFIX}${alert.id}`, price: alert.price, color: line.color, lineWidth: line.style === 'dotted' ? 2 : 1,
+        lineStyle: styles[line.style], axisLabelVisible: true, title: t('chart.alertLine'),
       }));
   }
 
@@ -1486,6 +1541,7 @@ export class ChartView {
   }
 
   destroy() {
+    this.priceAxisActions?.destroy();
     this.shiftMeasure.destroy();
     this.destroyed = true;
     this.unsubscribeScripts?.();
@@ -1602,6 +1658,8 @@ export class ChartView {
   }
 
   async load() {
+    this.hoveredAlertId = null;
+    this.priceAxisActions?.close();
     this.shiftMeasure.cancel();
     const gen = ++this.loadGen;
     this.pauseReplay();
@@ -2000,6 +2058,7 @@ export class ChartView {
 
   /** Shows every loaded candle and lets the user click where the replay should start. */
   startReplayPick() {
+    this.priceAxisActions?.close();
     this.shiftMeasure.cancel();
     if (!this.bars.length || !this.feed) return false;
     this.pauseReplay();
@@ -2401,6 +2460,7 @@ export class ChartView {
   }
 
   entryLabel(entry) {
+    if (entry.def?.inputsInLegend === false) return entry.def.short || entry.def.name;
     if (entry.def) return indicatorLabel(entry.def, entry.inst);
     return entry.name || scriptStore.get(entry.inst.scriptId)?.name || t('chart.script');
   }
@@ -2533,29 +2593,22 @@ export class ChartView {
 
   // --- indicator settings ----------------------------------------------------------
   openSettings(id, anchor) {
+    initSettings();
     const entry = this.live.get(id);
     if (!entry?.def) return;
     const { inst, def } = entry;
     const el = settings.el;
-    const colorPlots = def.plots.filter((p) => !p.colorFn && !p.colorsArr);
-    // Every value is escaped: settings come from saved state and from scripts (see coerceParams).
-    const field = (p) => {
-      const v = inst.params[p.key] ?? p.def;
-      const key = esc(p.key);
-      if (p.type === 'select') {
-        return `<select data-param="${key}">${(p.options || []).map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(optionLabel(p, o))}</option>`).join('')}</select>`;
-      }
-      if (p.type === 'bool') return `<input type="checkbox" data-param="${key}"${v ? ' checked' : ''}>`;
-      if (p.type === 'color') return `<input type="color" data-param="${key}" value="${esc(coerceParam(v, p))}">`;
-      if (p.type === 'text') return `<input type="text" data-param="${key}" value="${esc(v)}">`;
-      return `<input type="number" data-param="${key}" value="${esc(v)}" min="${esc(p.min)}" max="${esc(p.max)}" step="${esc(p.step)}">`;
-    };
+    const colorPlots = def.plots.filter((p) => p.editable !== false && !p.colorFn && !p.colorsArr);
+    el.classList.toggle('script-settings-grouped', settingsLayout(def.params).grouped);
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-labelledby', 'study-settings-title');
+    // The reusable renderer escapes script metadata and keeps the existing data-param edit path.
     el.innerHTML = `
-      <div class="pop-title">${esc(def.name)}</div>
-      ${def.params.map((p) => `<label class="pop-field"><span>${esc(p.label)}</span>${field(p)}</label>`).join('')}
+      <div class="pop-title" id="study-settings-title">${esc(def.name)}</div>
+      ${renderSettingsInputs(def.params, inst.params, { optionLabel, normalizeColorInput })}
       ${colorPlots.map((p) => `
         <label class="pop-field"><span>${t('chart.plotColor', { title: esc(p.title) })}</span>
-          <input type="color" data-color="${esc(p.key)}" value="${/^#[0-9a-f]{6}$/i.test(plotColor(inst, p)) ? plotColor(inst, p) : '#4FA3F7'}">
+          <input type="color" data-color="${esc(p.key)}" aria-label="${esc(t('chart.plotColor', { title: p.title }))}" title="${esc(t('chart.plotColor', { title: p.title }))}" value="${normalizeColorInput(plotColor(inst, p)) || '#4FA3F7'}">
         </label>`).join('')}
       ${!def.params.length && !colorPlots.length ? `<p class="pop-note">${t('chart.noSettings')}</p>` : ''}
       <div class="pop-actions">
@@ -2565,9 +2618,9 @@ export class ChartView {
     el.hidden = false;
     settings.view = this;
     settings.id = id;
-    const r = anchor.getBoundingClientRect();
-    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 12))}px`;
-    el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
+    settings.anchor = anchor;
+    positionSettingsPanel(el, anchor, { width: window.innerWidth, height: window.innerHeight });
+    el.querySelector('input, select, textarea, button')?.focus({ preventScroll: true });
   }
 
   onSettingsInput(id, t) {
@@ -2576,23 +2629,21 @@ export class ChartView {
     if (t.dataset.param) {
       const spec = entry.def.params.find((p) => p.key === t.dataset.param);
       if (!spec) return;
-      let v;
-      if (spec.type === 'bool') v = t.checked;
-      else if (spec.type === 'color') v = coerceParam(t.value, spec);
-      else if (spec.type === 'select' || spec.type === 'text') v = t.value.slice(0, LIMITS.text);
-      else {
-        v = Number(t.value);
-        if (t.value === '' || !Number.isFinite(v) || v < spec.min || v > spec.max) return;
-        if (spec.step >= 1) v = Math.round(v);
-      }
+      const v = readSettingsInput(spec, t, { normalizeColorInput, textLimit: LIMITS.text });
+      t.setAttribute('aria-invalid', String(v === undefined));
+      const current = Object.hasOwn(entry.inst.params, spec.key) ? entry.inst.params[spec.key] : undefined;
+      if (v === undefined || v === (current ?? spec.def)) return;
       entry.inst.params[spec.key] = v;
       if (this.bars.length) this.computeAndSet(entry);
       const name = entry.row?.querySelector('.lg-name');
       if (name) name.textContent = this.entryLabel(entry);
     } else if (t.dataset.color) {
-      entry.inst.colors = { ...entry.inst.colors, [t.dataset.color]: t.value };
-      entry.series.find((x) => x.plot.key === t.dataset.color)?.api.applyOptions({ color: t.value });
-    }
+      const plot = entry.def.plots.find((p) => p.key === t.dataset.color && p.editable !== false && !p.colorFn && !p.colorsArr);
+      const color = normalizeColorInput(t.value);
+      if (!plot || !color || color === entry.inst.colors?.[plot.key]) return;
+      entry.inst.colors = { ...entry.inst.colors, [plot.key]: color };
+      entry.series.find((x) => x.plot.key === plot.key)?.api.applyOptions({ color });
+    } else return;
     this.updateLegend(this.lastCrosshair);
     this.hooks.onChange?.(this);
   }

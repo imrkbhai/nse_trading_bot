@@ -343,8 +343,31 @@
         </label>
         <label><span data-i18n="common.price">Price</span><input id="al-price" class="field" type="number" step="any" required></label>
         <label><span data-i18n="alert.message">Message</span><input id="al-msg" class="field" placeholder="Optional note" data-i18n-placeholder="alert.notePh" maxlength="120"></label>
+        <fieldset class="alert-line-fields">
+          <legend data-i18n="alert.lineSettings">Price line settings</legend>
+          <label><span data-i18n="alert.lineVisible">Show price line</span><input id="al-line-visible" type="checkbox" checked></label>
+          <label><span data-i18n="alert.lineColor">Line color</span><input id="al-line-color" class="field" type="color" value="#ff9800"></label>
+          <label><span data-i18n="alert.lineStyle">Line style</span><select id="al-line-style" class="field"><option value="solid" data-i18n="draw.style.solid">Solid</option><option value="dashed" data-i18n="draw.style.dashed" selected>Dashed</option><option value="dotted" data-i18n="draw.style.dotted">Dotted</option></select></label>
+        </fieldset>
+        <p class="form-note" data-i18n="alert.lineNote">Hiding the line does not turn off the alert.</p>
         <p class="form-note" data-i18n="alert.formNote">Alerts are checked against live prices while Wickline is open in a tab. You'll get a sound, an on-screen message and, if you allow it, a desktop notification.</p>
         <div class="pop-actions"><button type="button" class="btn-ghost close" data-i18n="common.cancel">Cancel</button><button type="submit" class="btn-primary" data-i18n="common.create">Create</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="alert-line-modal" class="modal" hidden>
+    <div class="modal-card alert-card" role="dialog" aria-label="Price line settings" data-i18n-aria-label="alert.lineSettings">
+      <div class="modal-head"><span data-i18n="alert.lineSettings">Price line settings</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
+      <form id="alert-line-form" class="form">
+        <p id="al-edit-line-summary" class="form-note"></p>
+        <div class="alert-line-fields">
+          <label><span data-i18n="alert.lineVisible">Show price line</span><input id="al-edit-line-visible" type="checkbox" checked></label>
+          <label><span data-i18n="alert.lineColor">Line color</span><input id="al-edit-line-color" class="field" type="color" value="#ff9800"></label>
+          <label><span data-i18n="alert.lineStyle">Line style</span><select id="al-edit-line-style" class="field"><option value="solid" data-i18n="draw.style.solid">Solid</option><option value="dashed" data-i18n="draw.style.dashed" selected>Dashed</option><option value="dotted" data-i18n="draw.style.dotted">Dotted</option></select></label>
+        </div>
+        <p class="form-note" data-i18n="alert.lineNote">Hiding the line does not turn off the alert.</p>
+        <div class="pop-actions"><button type="button" class="btn-ghost close" data-i18n="common.cancel">Cancel</button><button type="submit" class="btn-primary" data-i18n="common.save">Save</button></div>
       </form>
     </div>
   </div>

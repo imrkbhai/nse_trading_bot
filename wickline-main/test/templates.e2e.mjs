@@ -223,6 +223,29 @@ if (!process.versions.electron) {
       await check('saved layouts and drawing styles are still there after a reload', `[...document.querySelectorAll('#layout-menu .tpl-name')].some(e => e.textContent === 'Keep me')
         && JSON.parse(localStorage.getItem('wickline.drawingTemplates')).some(e => e.name === 'Red dashed' && e.tool === 'hline')`);
 
+      // --- The app's other questions use the same in-app dialog --------------------------------
+      await run(`window.d = V()[0].drawings; d.setTool('hline'); d.handleClick({point:{x:200,y:200}}); d.select(null)`);
+      await pointer('#clear-drawings');
+      await check('Clear all drawings asks in the app dialog with Remove', `document.querySelector('.confirm-modal [data-confirm="yes"]')?.textContent === 'Remove'`);
+      await pointer('.confirm-modal [data-confirm="no"]');
+      await check('...Cancel keeps the drawings', `!document.querySelector('.confirm-modal') && d.items.length > 0`);
+      await pointer('#clear-drawings');
+      await pointer('.confirm-modal [data-confirm="yes"]');
+      await check('...Remove clears them', `!document.querySelector('.confirm-modal') && d.items.length === 0`);
+      await pointer('#ed-btn');
+      await run(`(() => { const t = document.querySelector('#ed-text'); t.value += '\\n// edited'; t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+      const code = await run(`document.querySelector('#ed-text').value`);
+      await pointer('#ed-new');
+      await pointer('#ed-new-menu [data-tpl="1"]');
+      await check('a new script over unsaved edits asks with Discard', `document.querySelector('.confirm-modal [data-confirm="yes"]')?.textContent === 'Discard'`);
+      await key('Escape');
+      await check('...Escape keeps the edits', `!document.querySelector('.confirm-modal') && document.querySelector('#ed-text').value === ${JSON.stringify(code)}`);
+      await pointer('#ed-new');
+      await pointer('#ed-new-menu [data-tpl="1"]');
+      await pointer('.confirm-modal [data-confirm="yes"]');
+      await check('...Discard loads the new script', `!document.querySelector('.confirm-modal') && document.querySelector('#ed-text').value !== ${JSON.stringify(code)}`);
+      await shot('editor-after-discard');
+
       await check('the browser\'s native confirm box was never used', `!window.__nativeConfirm`);
       assert.deepEqual(errors, [], 'no application console errors');
       console.log(`templates UI: ${passed} checks passed`);

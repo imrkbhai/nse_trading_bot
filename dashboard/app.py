@@ -6,10 +6,12 @@ import hmac
 import io
 import json
 import logging
+import math
 import os
 import random
 import re
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -96,7 +98,7 @@ def _is_loopback(addr) -> bool:
 def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=None, option_chain=None,
                store=None, dashboard_token=None, webhook_secret=None, notifier=None,
                market_context=None, candle_fetch=None, history_fetch=None,
-               openbb_data=None, heatmap=None, picker=None) -> Flask:
+               openbb_data=None, heatmap=None, picker=None, market_lab=None) -> Flask:
     """Build the dashboard app.
 
     Market services passed in must already be started; any that are omitted
@@ -116,8 +118,14 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
     services = {"india": india_market, "global": global_market, "chart": chart_data, "chain": option_chain,
-                "context": market_context, "openbb": openbb_data, "heatmap": heatmap, "picker": picker}
+                "context": market_context, "openbb": openbb_data, "heatmap": heatmap, "picker": picker,
+                "market_lab": market_lab}
     services_lock = threading.Lock()
+    market_lab_sector_cache = {}
+    market_lab_sector_lock = threading.Lock()
+    market_lab_swing_cache = {}
+    market_lab_swing_lock = threading.Lock()
+    market_lab_swing_radar_cache = {}
     pine = PineStore(pine_dir or Path(__file__).resolve().parent.parent / "pine_scripts")
 
     def _service(name, factory):
@@ -138,6 +146,11 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     def _new_picker(india, heat):
         from market.intraday_picker import IntradayPicker
         return IntradayPicker(heat.universe, lambda: india.snapshot().get("market_open", False))
+
+    def _new_market_lab():
+        from market.market_lab import MarketLabService
+        india = _service("india", _new_india_market)
+        return MarketLabService(india.client, lambda: india.snapshot().get("market_open", False))
 
     app.config["SECRET_KEY"] = "nse-scanner-secret"
     # Reload templates from disk on every request so UI edits appear
@@ -237,10 +250,95 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     def heatmap_page():
         return render_template("heatmap.html")
 
+    @app.route("/market-lab")
+    def market_lab_page():
+        return render_template("market_lab.html")
+
     @app.route("/api/market/heatmap")
     def api_market_heatmap():
         india = _service("india", _new_india_market)
         return jsonify(_service("heatmap", lambda: _new_heatmap(india)).snapshot())
+
+    @app.route("/api/market-lab/live")
+    def api_market_lab_live():
+        force = request.args.get("refresh") == "1"
+        return jsonify(_service("market_lab", _new_market_lab).snapshot(force=force))
+
+    @app.route("/api/market-lab/sector-map")
+    def api_market_lab_sector_map():
+        period = request.args.get("period", "today").lower()
+        if period not in {"today", "week", "month"}:
+            return jsonify({"error": "period must be today, week, or month"}), 400
+        heat = _service(
+            "heatmap",
+            lambda: _new_heatmap(_service("india", _new_india_market)),
+        ).snapshot()
+        if period == "today":
+            return jsonify({
+                **heat,
+                "period": period,
+                "benchmark": "NIFTY 50",
+                "source": "Fyers index quotes; constituent quotes from the heatmap provider",
+            })
+
+        with market_lab_sector_lock:
+            cached = market_lab_sector_cache.get(period)
+            if cached and time.monotonic() - cached[0] < 900:
+                return jsonify(cached[1])
+
+            index_bars = {}
+            errors = []
+            chart_service = _service("chart", _new_chart_data)
+            now = datetime.now(IST)
+            end = now.replace(hour=9, minute=0, second=0, microsecond=0)
+            end_ms = int(end.timestamp() * 1000)
+            for tile in heat.get("tiles", []):
+                if tile.get("source") != "index" or not tile.get("symbol"):
+                    continue
+                ticker = tile["symbol"].split(":", 1)[-1]
+                try:
+                    index_bars[tile["symbol"]] = chart_service.bars(
+                        "fyers_nse", ticker, "D", to_ms=end_ms, limit=23
+                    )
+                except Exception as exc:
+                    logger.warning("Market Lab sector history unavailable for %s: %s", ticker, exc)
+                    errors.append({"symbol": tile["symbol"], "error": str(exc)})
+
+            offset = 5 if period == "week" else 21
+            updated_tiles = []
+            for tile in heat.get("tiles", []):
+                bars = index_bars.get(tile.get("symbol"), [])
+                item = dict(tile)
+                item["period_change_pct"] = None
+                if tile.get("symbol") in index_bars and len(bars) > offset:
+                    base = float(bars[-offset - 1]["close"])
+                    current = float(tile.get("ltp") or bars[-1]["close"])
+                    if base > 0:
+                        item["period_change_pct"] = round((current / base - 1) * 100, 2)
+                updated_tiles.append(item)
+
+            benchmark = next(
+                (tile for tile in updated_tiles if tile.get("symbol") == "NSE:NIFTY50-INDEX"),
+                None,
+            )
+            benchmark_change = benchmark.get("period_change_pct") if benchmark else None
+            for item in updated_tiles:
+                change = item.get("period_change_pct")
+                item["relative_to_nifty"] = (
+                    round(change - benchmark_change, 2)
+                    if change is not None and benchmark_change is not None else None
+                )
+            result = {
+                **heat,
+                "tiles": updated_tiles,
+                "period": period,
+                "benchmark": "NIFTY 50",
+                "benchmark_change_pct": benchmark_change,
+                "source": "Fyers daily index history and live index quotes; constituent tiles show live-day moves",
+                "history_errors": errors,
+            }
+            market_lab_sector_cache[period] = (time.monotonic(), result)
+            return jsonify(result)
 
     @app.route("/picks")
     def picks_page():
@@ -340,6 +438,229 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
             frm_ms=_int_arg("from"), to_ms=_int_arg("to"), limit=_int_arg("limit"),
         ))
 
+    @app.route("/api/market-lab/smc")
+    def api_market_lab_smc():
+        from datetime import datetime
+        import pandas as pd
+        from strategies.pine_port import drop_unfinished, to_ist_naive
+        from market.market_lab_smc import analyze_smart_money
+
+        symbol = request.args.get("symbol", "").strip()
+        timeframe = request.args.get("tf", "5")
+        if not symbol:
+            return jsonify({"error": "symbol is required"}), 400
+
+        def _analyze(svc):
+            bars = svc.bars("fyers_nse", symbol, timeframe, limit=500)
+            if not bars:
+                from market.chart_data import ChartDataError
+                raise ChartDataError(f"No Fyers candles available for {symbol}")
+            frame = pd.DataFrame(bars)
+            timestamps = pd.DatetimeIndex(pd.to_datetime(frame.pop("time"), unit="ms", utc=True))
+            frame.index = timestamps
+            frame = drop_unfinished(to_ist_naive(frame), datetime.now(IST).replace(tzinfo=None))
+            if frame.empty:
+                from market.chart_data import ChartDataError
+                raise ChartDataError(f"No completed Fyers candles available for {symbol}")
+            closed_times = set(frame.index)
+            chart_bars = [
+                bar for bar, timestamp in zip(bars, timestamps.tz_convert("Asia/Kolkata").tz_localize(None))
+                if timestamp in closed_times
+            ]
+            return {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "source": "Fyers",
+                "updated": frame.index[-1].isoformat(),
+                "bars": chart_bars,
+                "analysis": analyze_smart_money(frame),
+            }
+
+        return _chart_call(_analyze)
+
+    @app.route("/api/market-lab/swing")
+    def api_market_lab_swing():
+        from datetime import datetime
+        import pandas as pd
+        from market.market_lab_swing import STRATEGIES, backtest, generate_setups
+        from strategies.pine_port import drop_unfinished, to_ist_naive
+
+        symbol = request.args.get("symbol", "").strip()
+        if not symbol:
+            return jsonify({"error": "symbol is required"}), 400
+        cache_key = symbol.upper()
+        fresh = request.args.get("fresh") == "1"
+        with market_lab_swing_lock:
+            cached = market_lab_swing_cache.get(cache_key)
+            if not fresh and cached and time.monotonic() - cached[0] < 900:
+                return jsonify(cached[1])
+
+        def _analyze(svc):
+            def _history(ticker):
+                rows = svc.bars("fyers_nse", ticker, "D", limit=1300)
+                frame = pd.DataFrame(rows)
+                if frame.empty:
+                    return frame
+                timestamps = pd.DatetimeIndex(pd.to_datetime(frame.pop("time"), unit="ms", utc=True))
+                frame.index = timestamps
+                return drop_unfinished(to_ist_naive(frame), datetime.now(IST).replace(tzinfo=None))
+
+            frame = _history(symbol)
+            if frame.empty:
+                from market.chart_data import ChartDataError
+                raise ChartDataError(f"No Fyers daily history available for {symbol}")
+            warnings = []
+            benchmark = None
+            try:
+                benchmark = _history("NIFTY50-INDEX")
+                if benchmark.empty:
+                    warnings.append("NIFTY 50 benchmark history is unavailable; relative-strength setups are disabled.")
+            except Exception as exc:
+                logger.warning("Market Lab NIFTY 50 benchmark history unavailable: %s", exc)
+                warnings.append(f"NIFTY 50 benchmark unavailable: {exc}")
+
+            tested = backtest(frame, benchmark)
+            setups = generate_setups(frame, benchmark)
+            last_date = frame.index[-1].date().isoformat()
+            current_setups = setups[setups["signal_date"] == last_date]
+            active = []
+            for row in current_setups.to_dict(orient="records"):
+                entry = float(row["close"])
+                stop = float(row["stop_price"])
+                target = round(entry + 2 * (entry - stop), 2) if stop < entry else None
+                active.append({
+                    "strategy": row["strategy"],
+                    "side": "BUY",
+                    "entry": round(entry, 2),
+                    "stop": round(stop, 2),
+                    "target": target,
+                    "signal_date": row["signal_date"],
+                })
+
+            strategy_rows = []
+            for name in STRATEGIES:
+                item = tested["summary"][name]
+                strategy_rows.append({
+                    "name": name,
+                    "trades": item["trade_count"],
+                    "win_rate": item["win_rate_pct"],
+                    "average_r": item["average_r_multiple"],
+                })
+            total_trades = sum(row["trades"] for row in strategy_rows)
+            result = {
+                "status": tested["status"],
+                "symbol": symbol.upper(),
+                "source": "Fyers daily candles",
+                "benchmark_source": "Fyers NIFTY 50 daily candles" if benchmark is not None and not benchmark.empty else None,
+                "updated": frame.index[-1].isoformat(),
+                "bars": len(frame),
+                "strategy_count": tested["strategy_count"],
+                "strategies": strategy_rows,
+                "setups": active,
+                "summary": {
+                    "window": "Up to five years of daily candles",
+                    "total_trades": total_trades,
+                    "strategies_with_trades": sum(row["trades"] > 0 for row in strategy_rows),
+                    "minimum_history_bars": tested["minimum_history_bars"],
+                },
+                "warnings": warnings,
+            }
+            with market_lab_swing_lock:
+                market_lab_swing_cache[cache_key] = (time.monotonic(), result)
+            return result
+
+        return _chart_call(_analyze)
+
+    @app.route("/api/market-lab/swing/radar")
+    def api_market_lab_swing_radar():
+        from datetime import datetime, timedelta
+        import pandas as pd
+        from market.market_lab_swing import generate_setups
+        from strategies.pine_port import drop_unfinished, to_ist_naive
+
+        try:
+            limit = int(request.args.get("limit", "20"))
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 400
+        if not 1 <= limit <= 50:
+            return jsonify({"error": "limit must be between 1 and 50"}), 400
+        fresh = request.args.get("fresh") == "1"
+        with market_lab_swing_lock:
+            cached = market_lab_swing_radar_cache.get(limit)
+            if not fresh and cached and time.monotonic() - cached[0] < 900:
+                return jsonify(cached[1])
+
+        market_snapshot = _service("market_lab", _new_market_lab).snapshot()
+        if market_snapshot.get("status") == "error":
+            return jsonify({"error": market_snapshot.get("message", "F&O quote data unavailable")}), 502
+        candidates = sorted(
+            market_snapshot.get("stocks", []),
+            key=lambda stock: (-float(stock.get("volume") or 0), stock.get("symbol", "")),
+        )[:limit]
+        chart_service = _service("chart", _new_chart_data)
+        now = datetime.now(IST)
+        end = datetime.combine(now.date() - timedelta(days=1), datetime.max.time(), tzinfo=IST)
+        end_ms = int(end.timestamp() * 1000)
+        errors = []
+        benchmark = None
+        try:
+            benchmark_bars = chart_service.bars(
+                "fyers_nse", "NIFTY50-INDEX", "D", to_ms=end_ms, limit=1300
+            )
+            benchmark = pd.DataFrame(benchmark_bars)
+            if not benchmark.empty:
+                benchmark.index = pd.DatetimeIndex(pd.to_datetime(benchmark.pop("time"), unit="ms", utc=True))
+                benchmark = drop_unfinished(to_ist_naive(benchmark), now.replace(tzinfo=None))
+        except Exception as exc:
+            logger.warning("Market Lab swing radar benchmark unavailable: %s", exc)
+            errors.append({"symbol": "NIFTY50-INDEX", "error": str(exc)})
+
+        setups = []
+        for stock in candidates:
+            symbol = stock["symbol"]
+            try:
+                bars = chart_service.bars("fyers_nse", symbol, "D", to_ms=end_ms, limit=1300)
+                frame = pd.DataFrame(bars)
+                if frame.empty:
+                    errors.append({"symbol": symbol, "error": "No Fyers daily history"})
+                    continue
+                frame.index = pd.DatetimeIndex(pd.to_datetime(frame.pop("time"), unit="ms", utc=True))
+                frame = drop_unfinished(to_ist_naive(frame), now.replace(tzinfo=None))
+                if frame.empty:
+                    errors.append({"symbol": symbol, "error": "No completed daily history"})
+                    continue
+                all_setups = generate_setups(frame, benchmark if benchmark is not None and not benchmark.empty else None)
+                last_date = frame.index[-1].date().isoformat()
+                for row in all_setups[all_setups["signal_date"] == last_date].to_dict(orient="records"):
+                    entry, stop = float(row["close"]), float(row["stop_price"])
+                    setups.append({
+                        "symbol": symbol,
+                        "name": stock.get("name", symbol),
+                        "strategy": row["strategy"],
+                        "side": "BUY",
+                        "entry": round(entry, 2),
+                        "stop": round(stop, 2),
+                        "target": round(entry + 2 * (entry - stop), 2) if stop < entry else None,
+                        "signal_date": row["signal_date"],
+                    })
+            except Exception as exc:
+                logger.warning("Market Lab swing radar failed for %s: %s", symbol, exc)
+                errors.append({"symbol": symbol, "error": str(exc)})
+
+        result = {
+            "status": "ok",
+            "source": "Fyers daily candles",
+            "universe_source": market_snapshot.get("universe_source"),
+            "universe_count": market_snapshot.get("universe_count", 0),
+            "scanned": len(candidates),
+            "updated": now.isoformat(),
+            "setups": setups,
+            "errors": errors,
+        }
+        with market_lab_swing_lock:
+            market_lab_swing_radar_cache[limit] = (time.monotonic(), result)
+        return jsonify(result)
+
     @app.route("/api/chart/calendar")
     def api_chart_calendar():
         return _chart_call(lambda svc: svc.calendar(
@@ -386,22 +707,152 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
 
     def _new_option_chain():
         from fno.option_chain import OptionChainService
-        return OptionChainService(_new_fyers_client().fyers.optionchain)
+        from fno.nse_eod import NseEodOptionChain
+        return OptionChainService(
+            _new_fyers_client().fyers.optionchain,
+            fallback=NseEodOptionChain().chain,
+        )
 
     @app.route("/api/fno/chain")
     def api_fno_chain():
+        from fno.option_analytics import oi_directional_signal
         from fno.option_chain import DISPLAY_STRIKES, OptionChainError
         expiry = request.args.get("expiry", "")
         if expiry and not expiry.isdigit():
             return jsonify({"error": "expiry must be a Fyers expiry timestamp"}), 400
         window = min(max(request.args.get("window", DISPLAY_STRIKES, type=int), 1), 10)
         try:
-            return jsonify(_service("chain", _new_option_chain).chain(expiry, window))
+            chain = dict(_service("chain", _new_option_chain).chain(expiry, window))
+            chain["oi_signal"] = oi_directional_signal(chain)
+            return jsonify(chain)
         except OptionChainError as exc:
             return jsonify({"error": str(exc)}), 502
         except Exception as exc:
             logger.warning("Option chain fetch failed: %s", exc)
             return jsonify({"error": f"Option chain unavailable: {exc}"}), 502
+
+    @app.route("/api/fno/analytics")
+    def api_fno_analytics():
+        from fno.option_analytics import RISK_FREE_RATE, STRATEGY_TEMPLATES, summarize_chain
+        from fno.option_chain import OptionChainError, SPOT_SYMBOL
+
+        expiry = request.args.get("expiry", "")
+        if expiry and not expiry.isdigit():
+            return jsonify({"error": "expiry must be a Fyers expiry timestamp"}), 400
+        try:
+            rate = float(request.args.get("risk_free_rate", RISK_FREE_RATE * 100))
+        except ValueError:
+            return jsonify({"error": "risk_free_rate must be a number"}), 400
+        if not math.isfinite(rate) or not 0 <= rate <= 25:
+            return jsonify({"error": "risk_free_rate must be between 0 and 25 percent"}), 400
+
+        try:
+            chain = _service("chain", _new_option_chain).chain(expiry)
+        except OptionChainError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        history_cache = app.config.setdefault("_FNO_HV_CACHE", {})
+        history_item = history_cache.get(SPOT_SYMBOL)
+        if history_item and time.monotonic() - history_item[0] < 300:
+            closes, history_error = history_item[1], history_item[2]
+        else:
+            closes = []
+            history_error = None
+            try:
+                now = datetime.now(IST)
+                history = _fyers_client().fyers.history(data={
+                    "symbol": SPOT_SYMBOL,
+                    "resolution": "D",
+                    "date_format": "1",
+                    "range_from": (now.date() - timedelta(days=120)).isoformat(),
+                    "range_to": now.date().isoformat(),
+                    "cont_flag": "1",
+                })
+                if history.get("s") != "ok":
+                    raise RuntimeError(history.get("message") or "Fyers daily history unavailable")
+                candles = sorted(history.get("candles") or [], key=lambda candle: candle[0])
+                closes = [float(candle[4]) for candle in candles if len(candle) >= 5 and candle[4] is not None]
+            except Exception as exc:
+                history_error = str(exc)
+            history_cache[SPOT_SYMBOL] = (time.monotonic(), closes, history_error)
+
+        selected_expiry = chain.get("selected_expiry") or expiry or (
+            chain.get("expiries") or [{}]
+        )[0].get("ts", "")
+        try:
+            result = summarize_chain(chain, selected_expiry, closes, rate / 100)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            logger.warning("Could not calculate FNO analytics: %s", exc)
+            return jsonify({"error": f"Option analytics unavailable: {exc}"}), 502
+        result.update({
+            "source": chain.get("source", "fyers"),
+            "source_label": chain.get("source_label", "Fyers live"),
+            "updated": chain.get("updated"),
+            "data_date": chain.get("data_date"),
+            "data_note": chain.get("data_note"),
+            "historical_volatility_error": history_error,
+            "strategy_templates": STRATEGY_TEMPLATES,
+        })
+        return jsonify(result)
+
+    @app.route("/api/fno/payoff")
+    def api_fno_payoff():
+        from fno.option_analytics import RISK_FREE_RATE, strategy_payoff
+        from fno.option_chain import OptionChainError
+
+        expiry = request.args.get("expiry", "")
+        strategy = request.args.get("strategy", "")
+        try:
+            units = int(request.args.get("units", "1"))
+        except ValueError:
+            return jsonify({"error": "units must be an integer from 1 to 10000"}), 400
+        try:
+            rate = float(request.args.get("risk_free_rate", RISK_FREE_RATE * 100))
+        except ValueError:
+            return jsonify({"error": "risk_free_rate must be a number"}), 400
+        if not strategy:
+            return jsonify({"error": "strategy is required"}), 400
+        if expiry and not expiry.isdigit():
+            return jsonify({"error": "expiry must be a Fyers expiry timestamp"}), 400
+        if not 1 <= units <= 10000:
+            return jsonify({"error": "units must be between 1 and 10000"}), 400
+        if not math.isfinite(rate) or not 0 <= rate <= 25:
+            return jsonify({"error": "risk_free_rate must be between 0 and 25 percent"}), 400
+        try:
+            chain_service = _service("chain", _new_option_chain)
+            chain = chain_service.chain(expiry, 10)
+            far_chain = None
+            if strategy in {"calendar_spread", "double_diagonal"}:
+                available = sorted(
+                    (item for item in chain.get("expiries", []) if item.get("ts") and item["ts"].isdigit()),
+                    key=lambda item: int(item["ts"]),
+                )
+                selected = chain.get("selected_expiry") or expiry or (available[0]["ts"] if available else "")
+                next_expiry = next(
+                    (item["ts"] for item in available if selected and int(item["ts"]) > int(selected)),
+                    None,
+                )
+                if next_expiry:
+                    far_chain = chain_service.chain(next_expiry, 10)
+            result = strategy_payoff(chain, strategy, units, far_chain, rate / 100)
+            result.update({
+                "source_label": chain.get("source_label", "Fyers live"),
+                "updated": chain.get("updated"),
+                "data_date": chain.get("data_date"),
+                "data_note": chain.get("data_note"),
+                "model_note": (
+                    "Calendar and diagonal far-expiry values at the selected expiry are "
+                    "Black-Scholes estimates; fees, slippage and margin are excluded."
+                ) if strategy in {"calendar_spread", "double_diagonal"} else None,
+            })
+            return jsonify(result)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except OptionChainError as exc:
+            return jsonify({"error": str(exc)}), 502
+        except Exception as exc:
+            logger.warning("FNO payoff calculation failed: %s", exc)
+            return jsonify({"error": f"Payoff calculation unavailable: {exc}"}), 502
 
     @app.route("/api/fno/option-chart")
     def api_fno_option_chart():
@@ -857,10 +1308,6 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         _notify_webhook(sig)
         return jsonify({"ok": True, "signal": sig})
 
-    @app.route("/ai-lens")
-    def ai_lens_page():
-        return render_template("ai_lens.html")
-
     @app.route("/api/ai-lens/packets")
     def api_ai_lens_packets():
         try:
@@ -1002,10 +1449,6 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         Path(__file__).resolve().parent.parent,
     )
     app.extensions["ai_research_runner"] = research_runner
-
-    @app.route("/ai-research")
-    def ai_research_page():
-        return render_template("ai_research.html")
 
     @app.route("/api/ai-research/run", methods=["POST"])
     def api_ai_research_run():

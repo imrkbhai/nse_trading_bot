@@ -11,7 +11,7 @@
 const STYLES = ['line', 'histogram', 'dots', 'step'];
 const SHAPES = ['arrowUp', 'arrowDown', 'circle', 'square'];
 const POSITIONS = ['aboveBar', 'belowBar', 'inBar'];
-const INPUT_TYPES = ['number', 'bool', 'text', 'select', 'color'];
+const INPUT_TYPES = ['number', 'bool', 'text', 'select', 'color', 'time', 'textarea'];
 
 /** At most this many values are copied from a result, apart from the per-bar series. */
 export const MAX_RESULT_VALUES = 2_000_000;
@@ -40,6 +40,9 @@ export function normalizeColorInput(v) {
   const s = v.trim();
   return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : null;
 }
+
+export const normalizeTimeInput = (v) => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
+export const validInputKey = (v) => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,47}$/.test(v) && !['constructor', 'prototype'].includes(v);
 
 // Only strings and numbers are converted: String() or Number() of an array would walk all of it.
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
@@ -94,7 +97,9 @@ export function sanitizeResult(r, { bars } = {}) {
     precision: m.precision == null ? null : Math.max(0, Math.min(10, Math.round(numOr(m.precision, 2)))),
   };
   if (m.strategy) meta.strategy = true;
+  if (m.inputsInLegend === false) meta.inputsInLegend = false;
 
+  const inputKeys = new Set();
   const inputs = list(o.inputs, LIMITS.inputs).map((i, k) => {
     const x = i && typeof i === 'object' ? i : {};
     const type = oneOf(x.type, INPUT_TYPES, 'number');
@@ -102,10 +107,15 @@ export function sanitizeResult(r, { bars } = {}) {
     if (type === 'number') def = numOr(def, 0);
     else if (type === 'bool') def = !!def;
     else if (type === 'color') def = normalizeColorInput(def) || '#000000';
+    else if (type === 'time') def = normalizeTimeInput(def) || '00:00';
     else def = str(def, LIMITS.text);
+    let key = validInputKey(x.key) && !inputKeys.has(x.key) ? x.key : `in${k}`;
+    for (let j = 0; inputKeys.has(key); j++) key = `input${k}_${j}`;
+    inputKeys.add(key);
     const options = type === 'select' ? list(x.options, LIMITS.options).map((v) => str(v, LIMITS.optionText)) : undefined;
     budget.spend(1 + (options?.length || 0));
-    return { key: `in${k}`, title: str(x.title, 60), def, type, options, min: optNum(x.min), max: optNum(x.max), step: optNum(x.step) };
+    return { key, title: str(x.title, 60), def, type, options, min: optNum(x.min), max: optNum(x.max), step: optNum(x.step),
+      group: str(x.group, 60), inline: str(x.inline, 40), hideLabel: x.hideLabel === true, tooltip: str(x.tooltip, 240) };
   });
 
   const plots = list(o.plots, LIMITS.plots).map((p, k) => {
@@ -128,6 +138,7 @@ export function sanitizeResult(r, { bars } = {}) {
       type: oneOf(x.type, STYLES, 'line'),
       width: width === undefined ? undefined : Math.max(1, Math.min(4, width)),
       values,
+      ...(x.editable === false ? { editable: false } : {}),
     };
   });
 
@@ -242,7 +253,7 @@ export function sanitizeReport(r, bars, budget = new Budget(MAX_RESULT_VALUES)) 
 // --- indicator settings ----------------------------------------------------------------
 
 /**
- * A setting's value as its declared type: { type: 'bool' | 'select' | 'text' | 'color' | (number), def,
+ * A setting's value as its declared type: { type: 'bool' | 'select' | 'text' | 'color' | 'time' | 'textarea' | (number), def,
  * options, min, max }. Stored settings come from saved workspaces, pop-out links and earlier runs of
  * a script that may have declared the input differently, so they're never used as they are.
  */
@@ -254,7 +265,8 @@ export function coerceParam(v, p) {
     const options = Array.isArray(p.options) ? p.options : [];
     return typeof v === 'string' && options.includes(v) ? v : p.def;
   }
-  if (type === 'text') return typeof v === 'string' ? v.slice(0, LIMITS.text) : typeof p.def === 'string' ? p.def.slice(0, LIMITS.text) : '';
+  if (type === 'time') return normalizeTimeInput(v) || normalizeTimeInput(p.def) || '00:00';
+  if (type === 'text' || type === 'textarea') return typeof v === 'string' ? v.slice(0, LIMITS.text) : typeof p.def === 'string' ? p.def.slice(0, LIMITS.text) : '';
   const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' && v.length <= 64 ? Number(v) : NaN;
   if (!Number.isFinite(x)) return p.def;
   const lo = Number.isFinite(p.min) ? p.min : -Infinity;

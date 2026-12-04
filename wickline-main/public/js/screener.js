@@ -93,6 +93,8 @@ export function applyScreen(rows, { idea = 'gainers', cap = 0, vol = 0, sector =
     });
 }
 
+const ROWS = 300;
+
 export class Screener {
   constructor({ onPick, getActiveSymbol }) {
     this.onPick = onPick;
@@ -103,6 +105,8 @@ export class Screener {
     this.timer = null;
     this.selected = -1;
     this.shown = [];
+    this.all = [];
+    this.limit = ROWS; // rows drawn; "Show all" lifts it until the market or idea changes
     const saved = store.get('screener', {});
     this.state = { market: 'us', idea: 'gainers', cap: 2e9, vol: 5e5, sector: '', priceMin: 0, ...saved };
     if (!MARKETS.some(([k]) => k === this.state.market)) this.state.market = 'us';
@@ -198,6 +202,7 @@ export class Screener {
       Object.assign(this.state, { market: m, sector: '', priceMin: 0 }, marketDefaults(m));
       this.save();
       this.sort = null;
+      this.limit = ROWS;
       this.selected = -1;
       this.data = null;
       this.renderSub();
@@ -213,9 +218,12 @@ export class Screener {
 
   onClick(e) {
     const idea = e.target.closest('[data-idea]');
-    if (idea) { this.state.idea = idea.dataset.idea; this.sort = null; this.selected = -1; this.save(); this.render(); return; }
+    if (idea) { this.state.idea = idea.dataset.idea; this.sort = null; this.limit = ROWS; this.selected = -1; this.save(); this.render(); return; }
     const sector = e.target.closest('[data-sector]');
     if (sector) { this.state.sector = this.state.sector === sector.dataset.sector ? '' : sector.dataset.sector; this.save(); this.render(); return; }
+    if (e.target.closest('[data-more]')) { this.limit = Infinity; this.render(); return; }
+    const copy = e.target.closest('[data-copy]');
+    if (copy) { this.copySymbols(copy); return; }
     const th = e.target.closest('[data-sort]');
     if (th) {
       const key = th.dataset.sort;
@@ -226,6 +234,27 @@ export class Screener {
     }
     const row = e.target.closest('[data-row]');
     if (row) this.pick(Number(row.dataset.row));
+  }
+
+  /** Copies every match's symbol (not just the drawn rows), one per line. */
+  async copySymbols(btn) {
+    const list = this.all.map((r) => r.s);
+    if (!list.length) return;
+    const text = list.join('\n');
+    try { await navigator.clipboard.writeText(text); } catch {
+      // Clipboard access refused (a browser without focus or permission): the older way.
+      const ta = Object.assign(document.createElement('textarea'), { value: text });
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      btn.focus();
+      if (!ok) return;
+    }
+    btn.textContent = t('sc.copied', { n: list.length.toLocaleString(locale) });
+    clearTimeout(this.copyTimer);
+    this.copyTimer = setTimeout(() => { if (btn.isConnected) btn.textContent = t('sc.copy'); }, 1500);
   }
 
   onKey(e) {
@@ -254,7 +283,8 @@ export class Screener {
     const st = this.state;
     const all = applyScreen(d.rows, { ...st, fx: d.fx === undefined ? 1 : d.fx }, this.sort);
     const capCur = d.capCur || 'USD';
-    this.shown = all.slice(0, 300);
+    this.all = all;
+    this.shown = all.slice(0, this.limit);
     const sort = this.sort || IDEAS.find((x) => x.id === st.idea).sort;
     const sectors = [...new Set(d.rows.map((r) => r.sec).filter(Boolean))].sort();
     const active = this.getActiveSymbol?.();
@@ -286,7 +316,9 @@ export class Screener {
     const focused = !!oldWrap && document.activeElement === oldWrap;
     const updated = new Date(d.updated).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const techNote = d.tech.done < d.tech.total ? ` · ${t('sc.calcTrends', { done: d.tech.done.toLocaleString(locale), total: d.tech.total.toLocaleString(locale) })}` : '';
-    const count = all.length > 300 ? t('sc.matchesCapped', { n: all.length.toLocaleString(locale), max: 300 }) : t('sc.matches', { n: all.length.toLocaleString(locale) });
+    const count = all.length > this.shown.length
+      ? `${t('sc.matchesCapped', { n: all.length.toLocaleString(locale), max: this.shown.length })} <button class="sc-stat link" data-more>${t('sc.showAll')}</button>`
+      : t('sc.matches', { n: all.length.toLocaleString(locale) });
     this.body.innerHTML = `
       <div class="sc-insights">
         <div class="sc-breadth" title="${esc(t('sc.breadthTitle'))}">
@@ -310,6 +342,7 @@ export class Screener {
         <select class="select" data-f="sector" aria-label="${esc(t('sc.sectorLabel'))}"><option value="">${t('sc.allSectors')}</option>${sectors.map((s) => `<option value="${esc(s)}"${s === st.sector ? ' selected' : ''}>${esc(sectorName(s))}</option>`).join('')}</select>
         <label class="sc-price">${t('sc.priceMin')} <input type="number" min="0" step="1" data-f="priceMin" value="${st.priceMin || ''}" placeholder="0"></label>
         <span class="muted sc-count">${count}</span>
+        ${all.length ? `<button class="sc-stat link" data-copy title="${esc(t('sc.copyTitle', { n: all.length.toLocaleString(locale) }))}">${t('sc.copy')}</button>` : ''}
         <span class="spacer"></span>
         <span class="muted sc-updated">${d.limited ? `${t('sc.limited')} · ` : ''}${t('sc.updated', { time: updated })}${techNote}</span>
       </div>

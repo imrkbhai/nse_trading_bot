@@ -6,7 +6,8 @@ import { usesUtcTime } from './script-time.js';
 import { t } from './i18n.js';
 
 const KEY = 'wickline.scripts';
-const TIMEOUT_MS = 3000;
+const TIMEOUT_MS = 10000;
+const PINE_TIMEOUT_MS = 60000;
 
 // ---------------------------------------------------------------------------
 // Engine
@@ -143,15 +144,16 @@ class ScriptEngine {
    * Resolves with { meta, inputs, plots, hlines, fills, markers, consts, logs, ms }. `timeoutMs`: how long
    * it may run (a backtest over a long date range needs more than a chart's few seconds).
    */
-  run(code, bars, inputs = {}, ctx = {}, key = null, { timeoutMs = TIMEOUT_MS } = {}) {
+  run(code, bars, inputs = {}, ctx = {}, key = null, { timeoutMs } = {}) {
     const src = String(code ?? '');
     const k = key == null || key === '' ? codeKey(src) : `script:${key}`;
     return new Promise((resolve, reject) => {
       // The bars are packed now, so a run that has to wait for a worker still uses the bars of this moment.
       const language = ctx.language === 'pine' ? 'pine' : 'javascript';
+      const runTimeout = timeoutMs || (language === 'pine' ? PINE_TIMEOUT_MS : TIMEOUT_MS);
       this.dispatch(k, {
         id: ++this.seq, code: src, data: packBars(bars, language === 'pine' || usesUtcTime(src)),
-        inputs, ctx: { ...ctx, language }, timeoutMs, resolve, reject,
+        inputs, ctx: { ...ctx, language }, timeoutMs: runTimeout, resolve, reject,
       });
     });
   }

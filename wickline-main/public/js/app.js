@@ -25,6 +25,7 @@ import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection
 import { MarketBrowser } from './market-browser.js';
 import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
+import { alertLineStyle } from './alert-line-style.js';
 import { ScriptEditor } from './script-editor.js';
 import { StrategyTester } from './strategy-tester.js';
 import { scriptStore, TEMPLATES } from './scripts.js';
@@ -237,7 +238,8 @@ function createView(state) {
     onSearch: (x) => { setActive(x); search.open('open'); },
     onEditScript: (x, id) => { if (id) editor.edit(id); },
     onSettings: () => openSettings(),
-    onCreateAlert: (x, price) => openAlertDialog(x.state.symbol, price),
+    onCreateAlert: (x, price) => openAlertDialog(x.state.symbol, price, x.meta.precision),
+    onEditAlertLine: (x, id) => { setActive(x); openAlertLineDialog(id); },
   });
   v.setAlerts(alerts.items);
   return v;
@@ -1027,7 +1029,9 @@ $('#toolbar').addEventListener('click', (e) => {
   if (b.id === 'magnet-btn') cycleMagnet();
   if (b.id === 'clear-drawings') {
     if (!activeView.drawings.items.length) { toast(t('app.tool.none')); return; }
-    if (confirm(t('app.tool.confirmClear', { ticker: activeView.ticker }))) activeView.clearDrawings();
+    const view = activeView;
+    askConfirm(t('app.tool.confirmClear', { ticker: view.ticker }), { ok: t('common.remove') })
+      .then((yes) => { if (yes && !view.destroyed) view.clearDrawings(); });
   }
 });
 toolMenu.addEventListener('click', (e) => {
@@ -1179,7 +1183,7 @@ async function onCommunityClick(e) {
       if (copy) { indModal.hidden = true; editor.edit(copy.id); return true; }
       const text = await fetchCommunityCode(s);
       indModal.hidden = true;
-      if (editor.confirmDiscard()) editor.loadTemplate({ name: t('app.ind.nameBy', { name: s.name, author: authorLabel(s) }), code: text });
+      if (await editor.confirmDiscard()) editor.loadTemplate({ name: t('app.ind.nameBy', { name: s.name, author: authorLabel(s) }), code: text });
       editor.open();
     } catch (err) { toast(err.message); }
     return true;
@@ -1189,7 +1193,7 @@ async function onCommunityClick(e) {
   if (!upd && !row) return false;
   const s = communityEntry(upd ? upd.dataset.cmUpdate : row.dataset.comm);
   if (!s) return true;
-  if (upd && !confirm(t('app.ind.confirmUpdate', { name: s.name }))) return true;
+  if (upd && !await askConfirm(t('app.ind.confirmUpdate', { name: s.name }), { ok: t('comm.update') })) return true;
   try {
     const id = await installCommunity(s, { update: !!upd });
     if (upd) { toast(t('app.ind.updated', { name: s.name })); renderIndicatorList(); return true; }
@@ -1208,7 +1212,7 @@ $('#ind-list').addEventListener('click', async (e) => {
   if (edit) { indModal.hidden = true; editor.edit(edit.dataset.edit); return; }
   if (e.target.closest('[data-new]')) {
     indModal.hidden = true;
-    if (editor.confirmDiscard()) editor.loadTemplate(TEMPLATES[0]);
+    if (await editor.confirmDiscard()) editor.loadTemplate(TEMPLATES[0]);
     editor.open();
     return;
   }
@@ -1531,7 +1535,32 @@ $('#wl-browse').addEventListener('click', () => showTab('markets'));
 
 // Alerts
 const alertModal = $('#alert-modal');
+const alertLineModal = $('#alert-line-modal');
 let alertSymbol = null;
+let alertLineId = null;
+
+function syncAlertLineFields(prefix) {
+  const visible = $(`#${prefix}visible`).checked;
+  $(`#${prefix}color`).disabled = !visible;
+  $(`#${prefix}style`).disabled = !visible;
+}
+
+function fillAlertLineFields(prefix, value) {
+  const line = alertLineStyle(value);
+  $(`#${prefix}visible`).checked = line.visible;
+  $(`#${prefix}color`).value = line.color;
+  $(`#${prefix}style`).value = line.style;
+  syncAlertLineFields(prefix);
+}
+
+function readAlertLineFields(prefix) {
+  return alertLineStyle({ visible: $(`#${prefix}visible`).checked,
+    color: $(`#${prefix}color`).value, style: $(`#${prefix}style`).value });
+}
+
+for (const prefix of ['al-line-', 'al-edit-line-']) {
+  $(`#${prefix}visible`).addEventListener('change', () => syncAlertLineFields(prefix));
+}
 
 const alerts = new AlertManager({
   evaluate: !POPOUT,
@@ -1570,6 +1599,7 @@ function renderAlerts(items = alerts.items) {
       <div class="al-main"><b>${esc(displayTicker(a.symbol))}</b> ${esc(CONDITIONS[a.condition])} <b>${price}</b>
         ${a.message ? `<small>${esc(a.message)}</small>` : ''}<small class="${a.active ? 'up' : 'muted'}">${esc(meta)}</small></div>
       <div class="al-actions">
+        <button data-al="line" data-id="${esc(a.id)}" title="${esc(t('alert.lineSettings'))}" aria-label="${esc(t('alert.lineSettings'))}">⚙</button>
         ${a.active ? '' : `<button data-al="rearm" data-id="${a.id}" title="${esc(t('alert.restart'))}">↻</button>`}
         <button data-al="del" data-id="${a.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">×</button>
       </div></div>`;
@@ -1581,6 +1611,7 @@ $('#al-rows').addEventListener('click', (e) => {
   if (b) {
     if (b.dataset.al === 'del') alerts.remove(b.dataset.id);
     if (b.dataset.al === 'rearm') alerts.rearm(b.dataset.id);
+    if (b.dataset.al === 'line') openAlertLineDialog(b.dataset.id);
     return;
   }
   const row = e.target.closest('[data-al-sym]');
@@ -1590,7 +1621,7 @@ $('#al-add').addEventListener('click', () => openAlertDialog());
 $('#al-clear').addEventListener('click', () => alerts.clearTriggered());
 $('#alert-btn').addEventListener('click', () => openAlertDialog());
 
-function openAlertDialog(symbol = activeView?.state.symbol, price = null) {
+function openAlertDialog(symbol = activeView?.state.symbol, price = null, precision = null) {
   if (!symbol) return;
   alertSymbol = symbol;
   $('#al-symbol').textContent = displayTicker(symbol);
@@ -1600,9 +1631,11 @@ function openAlertDialog(symbol = activeView?.state.symbol, price = null) {
     p = v?.lastBar.close ?? watchlistList.lastPrice(symbol) ?? null;
   }
   const v = views.find((x) => x.state.symbol === symbol);
-  const decimals = v?.meta.precision ?? (p != null ? smartDecimals(p) : 2);
+  const decimals = precision ?? v?.meta.precision ?? (p != null ? smartDecimals(p) : 2);
   $('#al-price').value = p != null ? Number(p).toFixed(decimals) : '';
   $('#al-msg').value = '';
+  fillAlertLineFields('al-line-');
+  closeAlertLineDialog();
   alertModal.hidden = false;
   $('#al-price').focus();
   $('#al-price').select();
@@ -1615,10 +1648,36 @@ $('#alert-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const price = Number($('#al-price').value);
   if (!alertSymbol || !Number.isFinite(price)) return;
-  alerts.add({ symbol: alertSymbol, condition: $('#al-cond').value, price, message: $('#al-msg').value.trim() });
+  alerts.add({ symbol: alertSymbol, condition: $('#al-cond').value, price, message: $('#al-msg').value.trim(),
+    line: readAlertLineFields('al-line-') });
   alertModal.hidden = true;
   toast(t('alert.set', { what: alertText($('#al-cond').value, displayTicker(alertSymbol), price) }));
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+});
+
+function closeAlertLineDialog() {
+  alertLineModal.hidden = true;
+  alertLineId = null;
+}
+
+function openAlertLineDialog(id) {
+  const a = alerts.items.find((x) => x.id === id);
+  if (!a) return;
+  alertLineId = id;
+  alertModal.hidden = true;
+  const precision = views.find((x) => x.state.symbol === a.symbol)?.meta.precision ?? 0;
+  $('#al-edit-line-summary').textContent = `${displayTicker(a.symbol)} · ${formatNumber(a.price, Math.max(precision, smartDecimals(a.price)))}`;
+  fillAlertLineFields('al-edit-line-', a.line);
+  alertLineModal.hidden = false;
+  $('#al-edit-line-visible').focus();
+}
+
+alertLineModal.addEventListener('mousedown', (e) => { if (e.target === alertLineModal) closeAlertLineDialog(); });
+alertLineModal.querySelectorAll('.close').forEach((b) => b.addEventListener('click', closeAlertLineDialog));
+$('#alert-line-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (alertLineId && !alertLineModal.hidden) alerts.updateLine(alertLineId, readAlertLineFields('al-edit-line-'));
+  closeAlertLineDialog();
 });
 
 // ---------------------------------------------------------------------------
@@ -1649,12 +1708,13 @@ $('#symbol-btn').addEventListener('click', () => search.open('open'));
 // ---------------------------------------------------------------------------
 
 const isTyping = (e) => e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable]');
-const anyModal = () => !$('#search-modal').hidden || !indModal.hidden || !alertModal.hidden || !appearModal.hidden || !settingsModal.hidden;
+const anyModal = () => !$('#search-modal').hidden || !indModal.hidden || !alertModal.hidden || !alertLineModal.hidden || !appearModal.hidden || !settingsModal.hidden;
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (search.isOpen) { search.close(); return; }
     if (!indModal.hidden) { indModal.hidden = true; return; }
     if (!alertModal.hidden) { alertModal.hidden = true; return; }
+    if (!alertLineModal.hidden) { closeAlertLineDialog(); return; }
     if (!appearModal.hidden) { appearModal.hidden = true; return; }
     if (drawingKeyAction(e, { settingsOpen: !settingsModal.hidden }) === 'closeSettings') { settingsModal.hidden = true; return; }
     if (!layoutMenu.hidden || !toolMenu.hidden || !moreMenu.hidden) { layoutMenu.hidden = true; toolMenu.hidden = true; moreMenu.hidden = true; return; }

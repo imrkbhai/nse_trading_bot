@@ -1,5 +1,6 @@
-// Timeframes: any number of minutes (1–1440) or hours (1–24), plus D, W and M.
-// Ids are short and stable because workspaces and links save them: 1m 45m 1h 4h 1D 1W 1M.
+// Timeframes: any number of minutes (1–1440) or hours (1–24), days (1–365), weeks (1–52) or
+// months (1–12). Ids are short and stable because workspaces and links save them: 1m 45m 1h 4h
+// 1D 3D 1W 2W 1M 3M. Several days, weeks or months are grouped from 1D, 1W or 1M bars (groupMulti).
 // Plain numbers mean minutes (60 → 1h, 240 → 4h). Lower-case m is minutes, upper-case M months.
 //
 // Each data source has its own fixed list of intervals. A timeframe a source doesn't have is
@@ -14,6 +15,7 @@ const MONTH_SEC = 2629800; // an average month, for spacing and countdowns
 
 const NAMES = { m: 'tf.minutes', h: 'tf.hours', D: 'tf.days', W: 'tf.weeks', M: 'tf.months' }; // "45 minutes", "1 hour"
 const SECONDS = { m: 60, h: 3600, D: DAY, W: 7 * DAY, M: MONTH_SEC };
+const MAX_MULTI = { D: 365, W: 52, M: 12 };
 
 /** The timeframe of n units (m, h, D, W or M) in its canonical form, or null if it isn't one. */
 export function makeTf(n, unit) {
@@ -26,15 +28,15 @@ export function makeTf(n, unit) {
     if (n > 24) return null;
     if (n === 24) return makeTf(1, 'D');
   }
-  if ((unit === 'D' || unit === 'W' || unit === 'M') && n !== 1) return null; // no 2D, 2W, 3M (yet)
   const daily = unit === 'D' || unit === 'W' || unit === 'M';
+  if (daily && n > MAX_MULTI[unit]) return null;
   return {
     id: `${n}${unit}`,
     n,
     unit,
     sec: n * SECONDS[unit],
     daily,
-    label: daily ? unit : `${n}${unit === 'h' ? 'H' : 'm'}`, // header button: 45m, 4H, D, W, M
+    label: daily ? (n === 1 ? unit : `${n}${unit}`) : `${n}${unit === 'h' ? 'H' : 'm'}`, // header button: 45m, 4H, D, 3D, W, M
     long: t(NAMES[unit], { n }), // 45 minutes, 1 hour
   };
 }
@@ -84,7 +86,7 @@ export const tfIdOf = (text) => parseTf(text)?.id || null;
 export const TF_GROUPS = [
   { title: t('tf.group.minutes'), ids: ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m'] },
   { title: t('tf.group.hours'), ids: ['1h', '2h', '3h', '4h', '6h', '8h', '12h'] },
-  { title: t('tf.group.days'), ids: ['1D', '1W', '1M'] },
+  { title: t('tf.group.days'), ids: ['1D', '2D', '3D', '1W', '2W', '1M', '3M', '6M'] },
 ];
 
 // ---------------------------------------------------------------------------
@@ -169,6 +171,62 @@ export function groupBars(bars, bucket, utcAt = null) {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Several days, weeks or months (2D, 3D, 2W, 3M …), grouped from 1D, 1W or 1M bars
+// ---------------------------------------------------------------------------
+
+/** The 1D, 1W or 1M timeframe that a multi-day, -week or -month one is grouped from (else null). */
+export const multiBase = (tf) => (tf.daily && tf.n > 1 ? makeTf(1, tf.unit) : null);
+
+/**
+ * Which group a daily, weekly or monthly bar at time t belongs to. The groups sit on a fixed grid,
+ * so they don't move as older bars load: days counted from 1 Jan 1970 (trading days only where
+ * the market closes at weekends: a weekend counts as the Monday after), weeks from Monday, months
+ * from January (3M is a quarter, 6M a half year).
+ */
+export function multiKey(t, tf, tradingDays = false) {
+  const day = Math.floor(t / DAY);
+  if (tf.unit === 'M') { const d = new Date(t * 1000); return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / tf.n); }
+  const week = Math.floor((day + 3) / 7); // weeks starting on Monday (1 Jan 1970 was a Thursday)
+  if (tf.unit === 'W') return Math.floor(week / tf.n);
+  if (!tradingDays) return Math.floor(day / tf.n);
+  return Math.floor((week * 5 + Math.min(5, (day + 3) - week * 7)) / tf.n);
+}
+
+/** True when daily bars skip weekends (stocks, forex, futures), so days are counted as trading days. */
+export const skipsWeekends = (bars) => bars.length > 0 && !bars.some((b) => {
+  const wd = (Math.floor(b.time / DAY) + 3) % 7;
+  return wd === 5 || wd === 6;
+});
+
+/** Groups time-sorted 1D/1W/1M bars into bars of tf (n of them); each group is timed at its first bar. */
+export function groupMulti(bars, tf, tradingDays = false) {
+  const out = [];
+  let cur = null, key = null;
+  for (const b of bars) {
+    const k = multiKey(b.time, tf, tradingDays);
+    if (cur && k === key) {
+      cur.high = Math.max(cur.high, b.high);
+      cur.low = Math.min(cur.low, b.low);
+      cur.close = b.close;
+      cur.volume = (cur.volume || 0) + (b.volume || 0);
+    } else {
+      key = k;
+      cur = { ...b };
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+/** Start (UTC seconds) of the group after the one holding t, for the countdown to a bar's close (crypto). */
+export function multiEnd(t, tf) {
+  const k = multiKey(t, tf) + 1;
+  if (tf.unit === 'M') { const m = k * tf.n; return Date.UTC(Math.floor(m / 12), m % 12, 1) / 1000; }
+  if (tf.unit === 'W') return (k * tf.n * 7 - 3) * DAY;
+  return k * tf.n * DAY;
 }
 
 /**

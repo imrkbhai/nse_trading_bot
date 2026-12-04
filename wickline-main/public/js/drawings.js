@@ -230,8 +230,24 @@ export class DrawingLayer {
   }
 
   /** The saved default look of the current tool (#43), as fields to put on a new drawing. */
-  _startStyle() {
-    try { return { ...(this.styleFor?.(this.tool) || {}) }; } catch { return {}; }
+  _startStyle(tool = this.tool) {
+    try { return { ...(this.styleFor?.(tool) || {}) }; } catch { return {}; }
+  }
+
+  /** Add an exact-price line from the scale menu, without magnet snapping or changing tools. */
+  addHorizontalLine(price) {
+    const time = this.bars.at(-1)?.time;
+    if (!this.key || !this.series || !Number.isFinite(price) || !Number.isFinite(time)
+      || this.tool !== 'cursor' || this.pending || this.drag || this.erasing || this.measuring) return false;
+    this._syncStored();
+    this.clearMeasurement();
+    const p = { time, price };
+    const item = { id: crypto.randomUUID(), type: 'hline', p1: p, p2: { ...p },
+      color: TOOLS.hline.color, ...this._startStyle('hline') };
+    this.items.push(item);
+    this._changed(true);
+    this.select(item.id);
+    return item;
   }
 
   updateSelected(patch) {
