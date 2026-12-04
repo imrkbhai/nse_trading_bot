@@ -20,6 +20,11 @@ from zoneinfo import ZoneInfo
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file
 
 from shared_state import state
+from market.market_lab_source import (
+    MARKET_LAB_WEB_DIR,
+    market_lab_startup_error,
+    start_market_lab_source,
+)
 from wickline_sidecar import WICKLINE_URL, wickline_healthy
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -98,7 +103,7 @@ def _is_loopback(addr) -> bool:
 def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=None, option_chain=None,
                store=None, dashboard_token=None, webhook_secret=None, notifier=None,
                market_context=None, candle_fetch=None, history_fetch=None,
-               openbb_data=None, heatmap=None, picker=None, market_lab=None) -> Flask:
+               openbb_data=None, heatmap=None, picker=None, market_lab=None, data_lab=None) -> Flask:
     """Build the dashboard app.
 
     Market services passed in must already be started; any that are omitted
@@ -119,8 +124,8 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
     services = {"india": india_market, "global": global_market, "chart": chart_data, "chain": option_chain,
                 "context": market_context, "openbb": openbb_data, "heatmap": heatmap, "picker": picker,
-                "market_lab": market_lab}
-    services_lock = threading.Lock()
+                "market_lab": market_lab, "data_lab": data_lab}
+    services_lock = threading.RLock()
     market_lab_sector_cache = {}
     market_lab_sector_lock = threading.Lock()
     market_lab_swing_cache = {}
@@ -151,6 +156,10 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         from market.market_lab import MarketLabService
         india = _service("india", _new_india_market)
         return MarketLabService(india.client, lambda: india.snapshot().get("market_open", False))
+
+    def _new_data_lab():
+        from market.data_lab import DataLabService
+        return DataLabService()
 
     app.config["SECRET_KEY"] = "nse-scanner-secret"
     # Reload templates from disk on every request so UI edits appear
@@ -242,6 +251,86 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         from config import Config
         return render_template("market.html", refresh_ms=int(Config().MARKET_REFRESH_SECONDS * 1000))
 
+    @app.route("/data-lab")
+    def data_lab_page():
+        return render_template("data_lab.html")
+
+    @app.route("/api/data-lab/status")
+    def api_data_lab_status():
+        try:
+            return jsonify(_service("data_lab", _new_data_lab).status())
+        except Exception as exc:
+            logger.exception("Data Lab status unavailable")
+            return jsonify({"error": f"Data Lab status unavailable: {exc}"}), 500
+
+    @app.route("/api/data-lab/history")
+    def api_data_lab_history():
+        symbol = request.args.get("symbol", "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&.-]{1,30}", symbol):
+            return jsonify({"error": "A valid NSE stock symbol is required."}), 400
+        try:
+            days = int(request.args.get("days", "90"))
+        except ValueError:
+            return jsonify({"error": "days must be an integer from 1 to 365."}), 400
+        if not 1 <= days <= 365:
+            return jsonify({"error": "days must be an integer from 1 to 365."}), 400
+        provider = request.args.get("source", "jugaad").strip().lower()
+        if provider not in {"jugaad", "eod2"}:
+            return jsonify({"error": "source must be jugaad or eod2."}), 400
+        try:
+            service = _service("data_lab", _new_data_lab)
+            result = service.jugaad_history(symbol, days) if provider == "jugaad" else service.eod2_history(symbol, days)
+            return jsonify(result)
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except ImportError as exc:
+            logger.exception("Jugaad Data is unavailable")
+            return jsonify({"error": f"Jugaad Data is unavailable: {exc}"}), 503
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
+        except Exception as exc:
+            logger.exception("Data Lab history request failed for %s via %s", symbol, provider)
+            return jsonify({"error": f"History request failed: {exc}"}), 502
+
+    @app.route("/api/data-lab/eod2/breadth")
+    def api_data_lab_eod2_breadth():
+        try:
+            return jsonify(_service("data_lab", _new_data_lab).eod2_breadth())
+        except Exception as exc:
+            logger.exception("EOD2 breadth data unavailable")
+            return jsonify({"error": f"EOD2 breadth data unavailable: {exc}"}), 502
+
+    @app.route("/api/data-lab/eod2/sync", methods=["POST"])
+    def api_data_lab_eod2_sync():
+        from market.data_lab import DataLabBusyError
+
+        try:
+            status, _ = _service("data_lab", _new_data_lab).start_eod2_sync()
+            return jsonify(status), 202
+        except DataLabBusyError as exc:
+            return jsonify({"error": str(exc)}), 409
+        except Exception as exc:
+            logger.exception("Could not start EOD2 data download")
+            return jsonify({"error": f"Could not start EOD2 data download: {exc}"}), 500
+
+    @app.route("/api/data-lab/pattern-scan", methods=["GET", "POST"])
+    def api_data_lab_pattern_scan():
+        from market.data_lab import DataLabBusyError
+
+        service = _service("data_lab", _new_data_lab)
+        if request.method == "GET":
+            return jsonify(service.pattern_scan_status())
+        try:
+            status, _ = service.start_pattern_scan()
+            return jsonify(status), 202
+        except DataLabBusyError as exc:
+            return jsonify({"error": str(exc)}), 409
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
+        except Exception as exc:
+            logger.exception("Could not start EOD2 chart-pattern scan")
+            return jsonify({"error": f"Could not start chart-pattern scan: {exc}"}), 500
+
     @app.route("/api/market/india")
     def api_market_india():
         return jsonify(_service("india", _new_india_market).snapshot())
@@ -250,9 +339,120 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     def heatmap_page():
         return render_template("heatmap.html")
 
-    @app.route("/market-lab")
-    def market_lab_page():
-        return render_template("market_lab.html")
+    @app.route("/market-lab/native")
+    def native_market_lab_page():
+        return render_template("market_lab.html", show_upstream_link=_is_loopback(request.remote_addr))
+
+    @app.route("/market-lab", defaults={"page_name": ""})
+    @app.route("/market-lab/<path:page_name>")
+    def market_lab_page(page_name):
+        if not _is_loopback(request.remote_addr):
+            return "Market Lab is available only on this computer.", 403
+        filename = page_name or "index.html"
+        if filename not in {"index.html", "smart.html", "sector.html", "lab.html"}:
+            abort(404)
+        try:
+            page = (MARKET_LAB_WEB_DIR / filename).read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.exception("Could not read vendored Market Lab page %s", filename)
+            return Response(f"Market Lab page unavailable: {exc}", status=500, mimetype="text/plain")
+
+        if filename == "index.html":
+            page = re.sub(
+                r"(<head\b[^>]*>)",
+                r'\1<base href="/market-lab/">',
+                page,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        page = re.sub(r"""(["'`])/api/""", r"\1/api/market-lab/upstream/", page)
+        page = re.sub(
+            r"""(["'`])/(smart|sector|lab)\.html""",
+            r"\1/market-lab/\2.html",
+            page,
+        )
+        return Response(page, mimetype="text/html")
+
+    @app.route("/api/market-lab/upstream/<path:api_path>")
+    def api_market_lab_upstream(api_path):
+        if not _is_loopback(request.remote_addr):
+            return jsonify({"error": "Market Lab API is available only on this computer"}), 403
+        try:
+            source = start_market_lab_source()
+        except Exception as exc:
+            logger.exception("Could not load vendored Market Lab")
+            return jsonify({"error": f"Market Lab initialization failed: {exc}"}), 503
+        startup_error = market_lab_startup_error()
+        if startup_error:
+            return jsonify({"error": f"Market Lab initialization failed: {startup_error}"}), 503
+        try:
+            payload = source.dispatch_api(f"/api/{api_path}", request.args.to_dict(flat=True))
+        except Exception as exc:
+            logger.exception("Market Lab API failed for %s", api_path)
+            return jsonify({"error": str(exc)}), 500
+        if payload is None:
+            return jsonify({"error": "Unknown Market Lab API endpoint"}), 404
+        return Response(json.dumps(payload, default=str), mimetype="application/json")
+
+    @app.route("/market-lab-upstream")
+    def upstream_market_lab_page():
+        if not _is_loopback(request.remote_addr):
+            return "Market Lab is available only on this computer.", 403
+        return redirect("/market-lab")
+
+    @app.route("/api/market-lab/research")
+    def api_market_lab_research():
+        symbol = request.args.get("symbol", "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&.-]{1,30}", symbol):
+            return jsonify({"error": "A valid NSE stock symbol is required"}), 400
+        if symbol in {"NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY"}:
+            return jsonify({"error": "Index symbols do not have company research notes"}), 400
+        fresh = request.args.get("fresh", "0")
+        if fresh not in {"0", "1"}:
+            return jsonify({"error": "fresh must be 0 or 1"}), 400
+
+        try:
+            source = start_market_lab_source()
+            startup_error = market_lab_startup_error()
+            if startup_error:
+                return jsonify({"error": f"Market Lab initialization failed: {startup_error}"}), 503
+            report = source.dispatch_api("/api/research", {"sym": symbol, "fresh": fresh})
+        except Exception as exc:
+            logger.exception("Market Lab research unavailable for %s", symbol)
+            return jsonify({"error": f"Company research unavailable: {exc}"}), 502
+
+        if not isinstance(report, dict) or report.get("sym") != symbol:
+            return jsonify({"error": "Market Lab returned an invalid company report"}), 502
+        swot = report.get("swot") or {}
+        if not isinstance(swot, dict):
+            return jsonify({"error": "Market Lab returned invalid SWOT data"}), 502
+        built = report.get("built")
+        if not isinstance(built, (int, float)):
+            return jsonify({"error": "Market Lab report has no valid timestamp"}), 502
+        updated = datetime.fromtimestamp(built, timezone.utc).astimezone(IST).isoformat()
+        summary = report.get("summary") or []
+        valuation = {
+            "grade": report.get("grade"),
+            "score": report.get("total"),
+            "scores": report.get("scores", {}),
+            "ttm": report.get("ttm", {}),
+            "pe": report.get("pe"),
+            "sector_pe": report.get("sector_pe"),
+            "peers": report.get("peers", []),
+            "sector_strength": report.get("sector_strength", {}),
+        }
+        return jsonify({
+            "company": report.get("name") or symbol,
+            "business": "\n".join(str(line) for line in summary) or report.get("what", ""),
+            "quarters": report.get("results", []),
+            "valuation": valuation,
+            "drivers": report.get("economy", []),
+            "strengths": swot.get("Strengths", []),
+            "risks": swot.get("Weaknesses", []) + swot.get("Threats", []),
+            "source": ", ".join(report.get("sources", [])),
+            "updated": updated,
+            "warnings": report.get("warnings", []),
+        })
 
     @app.route("/api/market/heatmap")
     def api_market_heatmap():
@@ -348,7 +548,11 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     def api_market_picks():
         india = _service("india", _new_india_market)
         heat = _service("heatmap", lambda: _new_heatmap(india))
-        return jsonify(_service("picker", lambda: _new_picker(india, heat)).snapshot())
+        snapshot = _service("picker", lambda: _new_picker(india, heat)).snapshot()
+        longs = [pick for pick in snapshot.get("longs", []) if pick["score"] >= 80]
+        shorts = [pick for pick in snapshot.get("shorts", []) if pick["score"] >= 80]
+        signals = sum(pick["signal"] != "WATCH" for pick in longs + shorts)
+        return jsonify(dict(snapshot, longs=longs, shorts=shorts, signals=signals))
 
     @app.route("/api/market/india/chart")
     def api_market_india_chart():
@@ -591,8 +795,11 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
                 return jsonify(cached[1])
 
         market_snapshot = _service("market_lab", _new_market_lab).snapshot()
-        if market_snapshot.get("status") == "error":
-            return jsonify({"error": market_snapshot.get("message", "F&O quote data unavailable")}), 502
+        if market_snapshot.get("status") in {"error", "loading"}:
+            status_code = 503 if market_snapshot["status"] == "loading" else 502
+            return jsonify({
+                "error": market_snapshot.get("message", "F&O quote data unavailable")
+            }), status_code
         candidates = sorted(
             market_snapshot.get("stocks", []),
             key=lambda stock: (-float(stock.get("volume") or 0), stock.get("symbol", "")),

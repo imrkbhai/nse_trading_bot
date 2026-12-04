@@ -194,17 +194,35 @@ class DashboardRouteTests(unittest.TestCase):
             close_app_stores(app)
 
     def test_market_lab_page_and_fyers_live_endpoint(self):
-        page = self.client.get("/market-lab")
-        self.assertEqual(page.status_code, 200)
-        html = page.get_data(as_text=True)
+        native = self.client.get("/market-lab/native")
+        self.assertEqual(native.status_code, 200)
+        native_html = native.get_data(as_text=True)
         for label in ("Smart Money", "Sector Map", "Charts", "Company Notes", "Swing Lab"):
-            self.assertIn(label, html)
+            self.assertIn(label, native_html)
 
         live = self.client.get("/api/market-lab/live").get_json()
         forced = self.client.get("/api/market-lab/live?refresh=1").get_json()
         self.assertEqual(live["source"], "Fyers")
         self.assertEqual(live["stocks"][0]["symbol"], "TCS")
         self.assertTrue(forced["forced"])
+
+    def test_lazy_market_lab_service_factory_can_reuse_india_service(self):
+        class FakeIndia:
+            client = object()
+
+            def snapshot(self):
+                return {"market_open": False}
+
+        app = create_app(india_market=FakeIndia())
+        try:
+            with patch("market.market_lab.MarketLabService") as service_class:
+                service_class.return_value.snapshot.return_value = {"status": "loading"}
+                response = app.test_client().get("/api/market-lab/live")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["status"], "loading")
+            service_class.assert_called_once()
+        finally:
+            close_app_stores(app)
 
     def test_market_lab_sector_map_rejects_unknown_period(self):
         response = self.client.get("/api/market-lab/sector-map?period=year")
@@ -374,7 +392,7 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("a | b", text)
 
     def test_pages_render_with_shared_nav(self):
-        for path in ("/performance", "/", "/watchlist", "/market-lab"):
+        for path in ("/performance", "/", "/watchlist", "/market-lab/native"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)

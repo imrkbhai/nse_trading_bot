@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Lab · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { max-width:1500px; margin:auto; padding:22px; }
+  h1 { font-size:1.45rem; margin:0; } h2 { font-size:1rem; margin:0 0 12px; }
+  .muted { color:var(--muted); font-size:.82rem; }
+  .heading,.row,.controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+  .heading,.row { justify-content:space-between; }
+  .heading { margin-bottom:18px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin:12px 0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; }
+  .metric { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; }
+  .metric .label { color:var(--muted); font-size:.76rem; }
+  .metric .value { font-size:1.15rem; font-weight:700; margin-top:5px; font-variant-numeric:tabular-nums; }
+  .control { background:#0d1117; border:1px solid var(--border); border-radius:6px; color:var(--text); padding:8px 10px; }
+  .control:focus { outline:1px solid var(--blue); }
+  .button { background:#1f6feb22; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:8px 12px; cursor:pointer; }
+  .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:wait; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:8px 10px; }
+  .status.ready { color:var(--green); border-color:#3fb95066; } .status.error { color:#ffb4ad; border-color:#f8514966; }
+  .status.pending { color:#eac55f; border-color:#d2992266; }
+  .pattern-bias { color:var(--amber); }
+  .table-wrap { overflow:auto; max-height:430px; border:1px solid var(--border); border-radius:7px; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th,td { border-bottom:1px solid #252b33; padding:8px 10px; text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-transform:uppercase; font-size:.7rem; }
+  th:first-child,td:first-child { text-align:left; }
+  .source { color:var(--blue); font-size:.78rem; }
+  @media(max-width:650px) { main { padding:12px; } .controls { width:100%; } .control { flex:1; min-width:90px; } }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div class="heading">
+    <div><h1><i class="bi bi-database me-2" style="color:var(--blue)"></i>Data Lab</h1>
+      <div class="muted">Explore NSE end-of-day history and market breadth from two independent data sources.</div></div>
+    <div id="serviceStatus" class="status">Checking data sources…</div>
+  </div>
+
+  <section class="panel">
+    <div class="row"><div><h2>Stock history</h2>
+      <div class="muted">Jugaad Data retrieves historical NSE EOD records. EOD2 reads the local dataset after you initialize it.</div></div>
+      <div class="source" id="historySource">No request yet</div></div>
+    <form class="controls" id="historyForm">
+      <label class="muted" for="symbol">NSE symbol</label>
+      <input class="control" id="symbol" name="symbol" value="RELIANCE" maxlength="30" required autocomplete="off">
+      <label class="muted" for="days">Lookback</label>
+      <select class="control" id="days" name="days">
+        <option value="30">30 days</option><option value="90" selected>90 days</option>
+        <option value="180">180 days</option><option value="365">365 days</option>
+      </select>
+      <label class="muted" for="historyProvider">Provider</label>
+      <select class="control" id="historyProvider" name="source">
+        <option value="jugaad">Jugaad Data · NSE</option><option value="eod2">EOD2 local dataset</option>
+      </select>
+      <button class="button" id="historyButton" type="submit">Load history</button>
+    </form>
+    <div class="table-wrap" id="historyTableWrap" hidden></div>
+    <div class="muted" id="historyMessage" role="status">Daily history only; this is not live market data or a trading recommendation.</div>
+  </section>
+
+  <section class="panel">
+    <div class="row"><div><h2>EOD2 market breadth</h2>
+      <div class="muted">Percent above 50/200-day averages, new highs, advance/decline line and McClellan oscillator.</div></div>
+      <div class="controls"><div id="eod2Status" class="status">Checking local dataset…</div>
+        <button class="button" id="syncButton" type="button">Download EOD2 data</button></div></div>
+    <div class="grid" id="breadthMetrics"></div>
+    <div class="table-wrap" id="breadthTableWrap" hidden></div>
+    <div class="muted" id="breadthMessage" role="status">The dataset download is optional and starts only when you press the button.</div>
+  </section>
+
+  <section class="panel">
+    <div class="row"><div><h2>Chart-pattern candidates</h2>
+      <div class="muted">Scans local EOD2 daily candles for double tops/bottoms, head-and-shoulders and triangles.</div></div>
+      <div class="controls"><div id="patternStatus" class="status">Waiting for local EOD2 data…</div>
+        <button class="button" id="patternButton" type="button" disabled>Scan EOD2 patterns</button></div></div>
+    <div class="table-wrap" id="patternTableWrap" hidden></div>
+    <div class="muted" id="patternMessage" role="status">This optional scan starts only when you press the button. Candidates are research observations, not trade recommendations.</div>
+  </section>
+
+  <p class="muted">Jugaad Data uses NSE's public historical endpoints. EOD2 data is fetched from its separate public data repository and stored locally under <code>data/eod2_data</code>. Provider availability, publication delays and source terms apply.</p>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const metricNames = {
+    PCT_50: '% above 50-day average', PCT_200: '% above 200-day average',
+    NET_NEW_HIGHS: 'Cumulative net 52-week highs', AD_LINE: 'Advance / decline line',
+    MCCLELLAN_OSC: 'McClellan oscillator', NET_ADV_RATIO: 'Net advance ratio'
+  };
+  const columns = {
+    jugaad: ['DATE', 'OPEN', 'HIGH', 'LOW', 'CLOSE', 'VOLUME', 'DELIVERY QTY', 'DELIVERY %'],
+    eod2: ['Date', 'Open', 'High', 'Low', 'Close', 'Volume']
+  };
+  let patternState = 'idle';
+  const format = value => {
+    if (value === null || value === undefined || value === '') return '—';
+    if (typeof value === 'number') return Number.isInteger(value) ? value.toLocaleString('en-IN') : value.toLocaleString('en-IN', {maximumFractionDigits: 2});
+    return String(value);
+  };
+  function makeTable(rows, requestedColumns) {
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    requestedColumns.forEach(name => {
+      const th = document.createElement('th'); th.textContent = name; headerRow.appendChild(th);
+    });
+    head.appendChild(headerRow); table.appendChild(head);
+    const body = document.createElement('tbody');
+    rows.slice().reverse().forEach(row => {
+      const tr = document.createElement('tr');
+      requestedColumns.forEach(name => {
+        const td = document.createElement('td'); td.textContent = format(row[name]); tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    return table;
+  }
+  function makePatternTable(rows) {
+    const table = document.createElement('table');
+    const columns = ['symbol', 'pattern', 'bias', 'as_of', 'details'];
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    ['Symbol', 'Pattern', 'Bias', 'As of', 'Rule observations'].forEach(label => {
+      const th = document.createElement('th'); th.textContent = label; headerRow.appendChild(th);
+    });
+    head.appendChild(headerRow); table.appendChild(head);
+    const body = document.createElement('tbody');
+    rows.forEach(row => {
+      const tr = document.createElement('tr');
+      columns.forEach((name, index) => {
+        const td = document.createElement('td');
+        td.textContent = format(row[name]);
+        if (index === 2) td.className = 'pattern-bias';
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    return table;
+  }
+  function setStatus(element, text, state) {
+    element.textContent = text;
+    element.className = 'status' + (state ? ' ' + state : '');
+  }
+  function renderPatternScan(data) {
+    patternState = data.state || 'idle';
+    const scanned = format(data.scanned_symbols || 0);
+    const total = format(data.total_symbols || 0);
+    if (patternState === 'running') {
+      setStatus($('patternStatus'), `Scanning · ${scanned}/${total}`, 'pending');
+    } else if (patternState === 'ready') {
+      const label = `${format(data.matches || 0)} candidates · ${format(data.skipped_symbols || 0)} skipped`;
+      setStatus($('patternStatus'), label, data.skipped_symbols ? 'error' : 'ready');
+    } else if (patternState === 'failed') {
+      setStatus($('patternStatus'), 'Scan failed', 'error');
+    } else {
+      setStatus($('patternStatus'), 'Waiting for local EOD2 data…', '');
+    }
+    $('patternMessage').textContent = data.message || 'Scan local EOD2 history for chart-pattern candidates.';
+    const errors = data.errors || [];
+    if (errors.length) {
+      $('patternMessage').textContent += ` Examples skipped: ${errors.map(item => `${item.symbol} (${item.message})`).join('; ')}`;
+    }
+    const rows = data.results || [];
+    $('patternTableWrap').replaceChildren();
+    $('patternTableWrap').hidden = !rows.length;
+    if (rows.length) $('patternTableWrap').appendChild(makePatternTable(rows));
+  }
+  async function fetchJson(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    return data;
+  }
+  async function loadBreadth() {
+    const data = await fetchJson('/api/data-lab/eod2/breadth');
+    $('breadthMetrics').replaceChildren();
+    $('breadthTableWrap').replaceChildren();
+    $('breadthTableWrap').hidden = true;
+    if (data.status !== 'ready') {
+      $('breadthMessage').textContent = data.message;
+      return;
+    }
+    setStatus($('eod2Status'), `Ready · ${data.last_update || 'update date unavailable'} · ${format(data.symbols)} symbols`, 'ready');
+    Object.entries(metricNames).forEach(([key, label]) => {
+      const card = document.createElement('div'); card.className = 'metric';
+      const title = document.createElement('div'); title.className = 'label'; title.textContent = label;
+      const value = document.createElement('div'); value.className = 'value'; value.textContent = format(data.metrics[key]);
+      card.append(title, value); $('breadthMetrics').appendChild(card);
+    });
+    const table = makeTable(data.rows, ['Date', ...Object.keys(metricNames)]);
+    $('breadthTableWrap').appendChild(table);
+    $('breadthTableWrap').hidden = false;
+    $('breadthMessage').textContent = `${data.rows.length} recent EOD2 breadth observations · source: ${data.source}`;
+  }
+  async function refreshStatus() {
+    const data = await fetchJson('/api/data-lab/status');
+    const sync = data.sync || {};
+    const pattern = data.pattern_scan || {};
+    renderPatternScan(pattern);
+    if (sync.state === 'running') {
+      setStatus($('serviceStatus'), sync.message || 'Downloading EOD2 data…', 'pending');
+    } else {
+      const state = data.jugaad.available ? 'Jugaad package installed' : 'Jugaad package not installed';
+      setStatus($('serviceStatus'), `${state} · ${data.eod2.ready ? 'EOD2 ready' : 'EOD2 not initialized'}`, data.jugaad.available ? 'ready' : 'error');
+    }
+    const busy = sync.state === 'running' || pattern.state === 'running';
+    $('syncButton').disabled = busy;
+    $('patternButton').disabled = busy || !data.eod2.ready;
+    setStatus($('eod2Status'), data.eod2.ready
+      ? `Ready · ${data.eod2.last_update || 'update date unavailable'} · ${format(data.eod2.symbols)} symbols`
+      : (sync.state === 'failed' ? `Download failed: ${sync.message}` : 'Local EOD2 dataset not installed'),
+    data.eod2.ready ? 'ready' : (sync.state === 'failed' ? 'error' : ''));
+    if (sync.state === 'failed') $('breadthMessage').textContent = sync.message;
+    return sync.state;
+  }
+  $('historyForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('historyButton');
+    button.disabled = true;
+    $('historyMessage').textContent = 'Loading historical data…';
+    $('historyTableWrap').hidden = true;
+    try {
+      const params = new URLSearchParams(new FormData(event.currentTarget));
+      const data = await fetchJson('/api/data-lab/history?' + params.toString());
+      $('historySource').textContent = data.source;
+      $('historyMessage').textContent = `${data.rows.length} rows returned · ${data.symbol} · daily EOD data`;
+      if (data.rows.length) {
+        $('historyTableWrap').replaceChildren(makeTable(data.rows, columns[data.source.startsWith('Jugaad') ? 'jugaad' : 'eod2'].filter(key => key in data.rows[0])));
+        $('historyTableWrap').hidden = false;
+      } else {
+        $('historyMessage').textContent = `No records were returned for ${data.symbol} in this period.`;
+      }
+    } catch (error) {
+      $('historyMessage').textContent = error.message;
+      $('historySource').textContent = 'Request failed';
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $('syncButton').addEventListener('click', async () => {
+    $('syncButton').disabled = true;
+    try {
+      await fetchJson('/api/data-lab/eod2/sync', {method: 'POST'});
+      setStatus($('eod2Status'), 'Starting EOD2 download…', 'pending');
+      $('breadthMessage').textContent = 'Downloading and validating the EOD2 dataset. This may take a while; keep the dashboard open.';
+      const poll = async () => {
+        try {
+          const state = await refreshStatus();
+          if (state === 'running') return setTimeout(poll, 2500);
+          if (state === 'ready') await loadBreadth();
+        } catch (error) {
+          setStatus($('eod2Status'), error.message, 'error');
+        }
+      };
+      setTimeout(poll, 1200);
+    } catch (error) {
+      setStatus($('eod2Status'), error.message, 'error');
+      $('syncButton').disabled = false;
+    }
+  });
+  async function pollPatternScan() {
+    try {
+      const data = await fetchJson('/api/data-lab/pattern-scan');
+      renderPatternScan(data);
+      if (data.state === 'running') {
+        setTimeout(pollPatternScan, 1500);
+      } else {
+        await refreshStatus();
+      }
+    } catch (error) {
+      setStatus($('patternStatus'), error.message, 'error');
+      $('patternButton').disabled = false;
+    }
+  }
+  $('patternButton').addEventListener('click', async () => {
+    $('patternButton').disabled = true;
+    try {
+      const data = await fetchJson('/api/data-lab/pattern-scan', {method: 'POST'});
+      renderPatternScan(data);
+      if (data.state === 'running') setTimeout(pollPatternScan, 800);
+      else await refreshStatus();
+    } catch (error) {
+      setStatus($('patternStatus'), error.message, 'error');
+      $('patternButton').disabled = false;
+    }
+  });
+  refreshStatus().then(async () => {
+    await loadBreadth();
+    if (patternState === 'running') pollPatternScan();
+  }).catch(error => {
+    setStatus($('serviceStatus'), error.message, 'error');
+    setStatus($('eod2Status'), error.message, 'error');
+  });
+})();
+</script>
+</body>
+</html>

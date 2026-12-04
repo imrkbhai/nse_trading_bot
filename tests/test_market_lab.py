@@ -1,3 +1,5 @@
+import threading
+import time
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -30,10 +32,28 @@ def test_market_lab_quotes_all_fno_symbols_in_fyers_batches():
             for symbol in symbols
         ]}
 
-    client.fyers.quotes.side_effect = quotes
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed_quotes(*, data):
+        started.set()
+        assert release.wait(timeout=2)
+        return quotes(data=data)
+
+    client.fyers.quotes.side_effect = delayed_quotes
     service = MarketLabService(client, lambda: True, get=get,
                                now=lambda: datetime(2026, 3, 2, 10, 0, tzinfo=timezone.utc))
     result = service.snapshot()
+
+    assert result["status"] == "loading"
+    assert started.wait(timeout=2)
+    release.set()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        result = service.snapshot()
+        if result["status"] == "ok":
+            break
+        time.sleep(0.01)
 
     assert result["status"] == "ok"
     assert result["universe_count"] == 51
