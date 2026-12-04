@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from unittest.mock import patch
+
+import pandas as pd
 
 from alerts.tradingview_webhook import WebhookError, parse_payload
 from dashboard.app import create_app
@@ -14,12 +17,79 @@ from storage.watchlist_store import WatchlistStore
 REMOTE = {"REMOTE_ADDR": "192.168.1.50"}
 
 
+def close_app_stores(app):
+    app.extensions["watchlist_store"].close()
+
+
 class FakeNotifier:
     def __init__(self):
         self.sent = []
 
     def notify_text(self, text):
         self.sent.append(text)
+
+
+class FakeMarketLab:
+    def snapshot(self, force=False):
+        return {"status": "ok", "source": "Fyers", "updated": "2026-03-02T10:00:00+05:30",
+                "market_open": True, "universe_count": 1, "quoted_count": 1,
+                "universe_source": "NSE Securities in F&O",
+                "indices": [], "stocks": [{"symbol": "TCS", "change_pct": 1.0}],
+                "gainers": [], "losers": [], "forced": force}
+
+
+class FakeChartData:
+    def __init__(self):
+        self.last_request = None
+
+    def bars(self, provider, ticker, timeframe, **kwargs):
+        self.last_request = (provider, ticker, timeframe, kwargs)
+        start = datetime.now(ZoneInfo("Asia/Kolkata")).replace(second=0, microsecond=0) - timedelta(minutes=90)
+        rows = []
+        prices = [(100, 103, 99, 101), (101, 104, 100, 102), (102, 103, 98, 99),
+                  (99, 101, 97, 98), (98, 102, 98, 101), (101, 105, 100, 104)]
+        for i, (opn, high, low, close) in enumerate(prices):
+            ts = start + timedelta(minutes=5 * i)
+            rows.append({"time": int(ts.timestamp() * 1000), "open": opn, "high": high, "low": low,
+                         "close": close, "volume": 1000})
+        return rows
+
+
+class FakeSwingChartData:
+    def __init__(self):
+        self.last_request = None
+
+    def bars(self, provider, ticker, timeframe, **kwargs):
+        self.last_request = (provider, ticker, timeframe, kwargs)
+        days = pd.bdate_range(end=pd.Timestamp.now().normalize() - pd.offsets.BDay(2), periods=280)
+        rows = []
+        for i, day in enumerate(days):
+            close = 100 + i * 0.1
+            timestamp = day.to_pydatetime().replace(hour=9, minute=15, tzinfo=ZoneInfo("Asia/Kolkata"))
+            rows.append({"time": int(timestamp.timestamp() * 1000), "open": close - 0.1, "high": close + 0.5,
+                         "low": close - 0.5, "close": close, "volume": 100000})
+        return rows
+
+
+class FakeSectorHeatmap:
+    def snapshot(self):
+        return {
+            "status": "ok",
+            "updated": "2026-03-02T10:00:00+05:30",
+            "tiles": [
+                {"key": "nifty50", "label": "NIFTY 50", "main": True, "source": "index",
+                 "symbol": "NSE:NIFTY50-INDEX", "ltp": 140.0, "change_pct": 1.0, "stocks": []},
+                {"key": "it", "label": "NIFTY IT", "main": False, "source": "index",
+                 "symbol": "NSE:NIFTYIT-INDEX", "ltp": 130.0, "change_pct": 0.5, "stocks": []},
+            ],
+        }
+
+
+class FakeSectorChartData:
+    def bars(self, provider, _ticker, timeframe, **kwargs):
+        assert provider == "fyers_nse" and _ticker.endswith("-INDEX")
+        assert timeframe == "D" and kwargs["limit"] == 23
+        return [{"time": i, "close": float(100 + i)} for i in range(23)]
 
 
 class ParseTests(unittest.TestCase):
@@ -50,11 +120,12 @@ class DashboardRouteTests(unittest.TestCase):
         state.attach_store(self.store)
         self.notifier = FakeNotifier()
         self.app = create_app(india_market=object(), global_market=object(), store=self.store,
-                              dashboard_token="dash-secret", webhook_secret="tv-secret", notifier=self.notifier)
+                              dashboard_token="dash-secret", webhook_secret="tv-secret", notifier=self.notifier,
+                              market_lab=FakeMarketLab())
         self.client = self.app.test_client()
 
     def tearDown(self):
-        self.app.extensions["watchlist_store"].close()
+        close_app_stores(self.app)
         state.store = self.prev_store
 
     def test_webhook_auth_and_ingest(self):
@@ -72,7 +143,7 @@ class DashboardRouteTests(unittest.TestCase):
                                   dashboard_token="", webhook_secret="")
         disabled = disabled_app.test_client()
         self.assertEqual(disabled.post("/api/webhook/tradingview?token=x", data=body).status_code, 404)
-        disabled_app.extensions["watchlist_store"].close()
+        close_app_stores(disabled_app)
 
     def test_shared_watchlist_api_adds_deduplicates_and_removes(self):
         first = self.client.post("/api/watchlist", json={"symbol": "nse:reliance"})
@@ -120,7 +191,82 @@ class DashboardRouteTests(unittest.TestCase):
             self.assertEqual(providers["global"]["status"], "stale")
             self.assertGreater(providers["global"]["age_seconds"], 60)
         finally:
-            app.extensions["watchlist_store"].close()
+            close_app_stores(app)
+
+    def test_market_lab_page_and_fyers_live_endpoint(self):
+        page = self.client.get("/market-lab")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        for label in ("Smart Money", "Sector Map", "Charts", "Company Notes", "Swing Lab"):
+            self.assertIn(label, html)
+
+        live = self.client.get("/api/market-lab/live").get_json()
+        forced = self.client.get("/api/market-lab/live?refresh=1").get_json()
+        self.assertEqual(live["source"], "Fyers")
+        self.assertEqual(live["stocks"][0]["symbol"], "TCS")
+        self.assertTrue(forced["forced"])
+
+    def test_market_lab_sector_map_rejects_unknown_period(self):
+        response = self.client.get("/api/market-lab/sector-map?period=year")
+        self.assertEqual(response.status_code, 400)
+
+    def test_market_lab_weekly_sector_map_compares_fyers_indices_to_nifty(self):
+        app = create_app(heatmap=FakeSectorHeatmap(), chart_data=FakeSectorChartData())
+        try:
+            response = app.test_client().get("/api/market-lab/sector-map?period=week")
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            nifty = next(tile for tile in payload["tiles"] if tile["key"] == "nifty50")
+            sector = next(tile for tile in payload["tiles"] if tile["key"] == "it")
+            self.assertEqual(nifty["period_change_pct"], round((140 / 117 - 1) * 100, 2))
+            self.assertEqual(sector["period_change_pct"], round((130 / 117 - 1) * 100, 2))
+            self.assertEqual(sector["relative_to_nifty"],
+                             round(sector["period_change_pct"] - nifty["period_change_pct"], 2))
+            self.assertIn("Fyers daily index history", payload["source"])
+        finally:
+            close_app_stores(app)
+
+    def test_market_lab_smc_uses_completed_fyers_bars(self):
+        app = create_app(india_market=object(), global_market=object(), chart_data=FakeChartData(),
+                         market_lab=FakeMarketLab())
+        try:
+            response = app.test_client().get("/api/market-lab/smc?symbol=TCS&tf=5")
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertEqual((payload["symbol"], payload["source"]), ("TCS", "Fyers"))
+            self.assertLessEqual(len(payload["bars"]), 6)
+            self.assertIn("fair_value_gaps", payload["analysis"])
+        finally:
+            close_app_stores(app)
+
+    def test_market_lab_swing_endpoint_uses_daily_fyers_history(self):
+        app = create_app(india_market=object(), global_market=object(), chart_data=FakeSwingChartData(),
+                         market_lab=FakeMarketLab())
+        try:
+            response = app.test_client().get("/api/market-lab/swing?symbol=TCS")
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertEqual(payload["source"], "Fyers daily candles")
+            self.assertEqual(payload["strategy_count"], 23)
+            self.assertEqual(len(payload["strategies"]), 23)
+            self.assertEqual(payload["bars"], 280)
+        finally:
+            close_app_stores(app)
+
+    def test_market_lab_swing_radar_scans_fno_universe(self):
+        app = create_app(india_market=object(), global_market=object(), chart_data=FakeSwingChartData(),
+                         market_lab=FakeMarketLab())
+        try:
+            client = app.test_client()
+            invalid = client.get("/api/market-lab/swing/radar?limit=51")
+            self.assertEqual(invalid.status_code, 400)
+            response = client.get("/api/market-lab/swing/radar?limit=1")
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertEqual((payload["source"], payload["scanned"]), ("Fyers daily candles", 1))
+            self.assertEqual(payload["universe_source"], "NSE Securities in F&O")
+        finally:
+            close_app_stores(app)
 
     def test_ai_research_saved_run_endpoints_are_separate_from_signals(self):
         runner = self.app.extensions["ai_research_runner"]
@@ -200,7 +346,9 @@ class DashboardRouteTests(unittest.TestCase):
         client = app.test_client()
         self.assertEqual(client.get("/performance", environ_base=REMOTE).status_code, 200)
         self.assertEqual(client.post("/api/demo", environ_base=REMOTE).status_code, 403)
-        app.extensions["watchlist_store"].close()
+        self.assertEqual(client.get("/agent-board", environ_base=REMOTE).status_code, 404)
+        self.assertEqual(client.get("/api/agent-board/tasks", environ_base=REMOTE).status_code, 404)
+        close_app_stores(app)
 
     def test_health_performance_and_export(self):
         self.store.add({"time": "2026-11-09T10:00:00", "symbol": "TCS", "signal": "BUY", "price": 100,
@@ -226,22 +374,28 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("a | b", text)
 
     def test_pages_render_with_shared_nav(self):
-        for path in ("/performance", "/", "/watchlist", "/ai-lens", "/ai-research"):
+        for path in ("/performance", "/", "/watchlist", "/market-lab"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
+            self.assertNotIn('href="/ai-lens"', html, path)
+            self.assertNotIn('href="/ai-research"', html, path)
+            self.assertNotIn('>Signals</span>', html, path)
+            self.assertIn('class="gn-brand" href="/"', html, path)
             self.assertNotIn('href="/watchlist"', html, path)
             self.assertIn('href="/chart"', html, path)
+            self.assertIn('href="/market-lab"', html, path)
+            self.assertNotIn('href="/agent-board"', html, path)
+            self.assertNotIn('href="/resources"', html, path)
             self.assertNotIn('href="/wickline"', html, path)
             self.assertNotIn('href="/nes"', html, path)
+        self.assertEqual(self.client.get("/ai-lens").status_code, 404)
+        self.assertEqual(self.client.get("/ai-research").status_code, 404)
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("Market health", home)
         chart = self.client.get("/pine-chart").get_data(as_text=True)
         self.assertIn("name: 'VWAP + EMA 20'", chart)
         self.assertIn("loadSharedFavs", chart)
-        research = self.client.get("/ai-research").get_data(as_text=True)
-        self.assertIn("Rejected candidates", research)
-        self.assertIn("compareSavedRuns", research)
         manifest = self.client.get("/api/pine/manifest").get_json()
         self.assertIn("AI Agent Lens", [item["name"] for item in manifest])
         invalid_research = self.client.post("/api/ai-research/run", json={"symbols": "BAD/SYM"})
@@ -253,6 +407,10 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("Unicorn long retest", smc["script"])
         self.assertEqual(self.client.get("/nes").status_code, 404)
 
+    def test_removed_developer_tool_routes_are_not_available(self):
+        for path in ("/agent-board", "/resources", "/api/agent-board/tasks"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
     def test_terminal_page_renders_with_nav_and_workspace(self):
         html = self.client.get("/terminal").get_data(as_text=True)
         self.assertIn('id="gnBar"', html)
@@ -261,6 +419,12 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("class Chart", html)             # the script survived Jinja (raw block) intact
         self.assertIn("/api/chart/bars", html)
         self.assertIn("pinets@0.13.1", html)           # Pine scripts run through the pinned PineTS build
+
+    def test_dedicated_lightweight_charts_page_is_removed(self):
+        response = self.client.get("/lightweight-charts")
+        self.assertEqual(response.status_code, 404)
+        nav = self.client.get("/market").get_data(as_text=True)
+        self.assertNotIn('href="/lightweight-charts"', nav)
 
 
 if __name__ == "__main__":

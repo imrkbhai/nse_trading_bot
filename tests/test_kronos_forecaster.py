@@ -92,11 +92,13 @@ class KronosRouteTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/forecast/kronos?symbol=BAD;X").status_code, 400)
         self.assertEqual(self.client.get("/api/forecast/kronos?tf=2").status_code, 400)
 
-    def test_bar_on_every_page(self):
-        for page, default in (("/", "RELIANCE"), ("/fno", "NSE:NIFTY50-INDEX"), ("/forex", "XAUUSD")):
+    def test_bar_on_supported_pages_but_not_fno(self):
+        for page, default in (("/", "RELIANCE"), ("/forex", "XAUUSD")):
             html = self.client.get(page).get_data(as_text=True)
             self.assertIn('id="kronosBar"', html, page)
             self.assertIn(default, html, page)
+        fno = self.client.get("/fno").get_data(as_text=True)
+        self.assertNotIn('id="kronosBar"', fno)
 
     def test_disabled(self):
         with mock.patch("config.Config.KRONOS_ENABLED", False):

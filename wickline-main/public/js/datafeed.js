@@ -15,7 +15,7 @@ import { YahooDirectStream } from './yahoo-direct.js';
 import { tdBars, tdSearch, tdQuotes } from './twelvedata.js';
 import { store } from './util.js';
 import { t } from './i18n.js';
-import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart } from './timeframes.js';
+import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart, multiBase, multiKey, groupMulti, skipsWeekends } from './timeframes.js';
 import { EXCHANGE_SOURCES, isExchangeSource, ExchangeFeed, exchangeMarket, exchangeList, streamExchangeQuotes } from './crypto-exchanges.js';
 import { CryptocapFeed, streamCryptocapQuotes } from './cryptocap.js';
 
@@ -713,6 +713,91 @@ class YahooFeed {
   }
 }
 
+/**
+ * Several days, weeks or months (2D, 3D, 2W, 3M …): the 1D, 1W or 1M feed of the same symbol,
+ * with its bars grouped (see groupMulti). Live trades pass straight through; the chart starts a
+ * new bar where bucketOf says a new group begins. The oldest group is left out while older bars
+ * can still load, as it may be missing its first days; it comes back whole with them.
+ */
+class MultiFeed {
+  constructor(inner, tf) {
+    this.inner = inner;
+    this.tf = tf;
+    this.base = []; // the inner feed's bars, oldest first
+    this.tradingDays = false;
+  }
+
+  get canLoadMore() { return this.inner.canLoadMore; }
+  get pendingAsk() { return this.inner.pendingAsk; }
+  get alpacaHint() { return this.inner.alpacaHint; }
+  get server() { return this.inner.server; }
+  get shift() { return this.inner.shift; }
+
+  grouped() {
+    const out = groupMulti(this.base, this.tf, this.tradingDays);
+    if (this.inner.canLoadMore && out.length > 1) out.shift();
+    return out;
+  }
+
+  async loadInitial() {
+    const res = await this.inner.loadInitial();
+    this.base = res.bars || [];
+    this.tradingDays = skipsWeekends(this.base);
+    return { ...res, bars: this.grouped() };
+  }
+
+  async loadOlder(firstTime, opts) {
+    if (!this.base.length) return [];
+    const older = (await this.inner.loadOlder(this.base[0].time, opts)).filter((b) => b.time < this.base[0].time);
+    this.base = older.concat(this.base);
+    return this.grouped().filter((b) => b.time < firstTime);
+  }
+
+  get loadWindow() {
+    if (!this.inner.loadWindow) return undefined;
+    return async (from, count = 5000) => {
+      const w = await this.inner.loadWindow(from, count);
+      if (!w?.bars.length) return w;
+      this.base = w.bars;
+      const out = groupMulti(this.base, this.tf, this.tradingDays);
+      if (out.length > 1) out.shift(); // the window may start mid-group
+      return { ...w, bars: out };
+    };
+  }
+
+  /** Same group as the last bar: that bar. Else a new bar, at the start of t's day, week or month. */
+  bucketOf(t, lastTime) {
+    if (lastTime == null || multiKey(t, this.tf, this.tradingDays) === multiKey(lastTime, this.tf, this.tradingDays)) return lastTime;
+    const day = Math.floor(t / 86400);
+    if (this.tf.unit === 'W') return (day - ((day + 3) % 7)) * 86400;
+    if (this.tf.unit === 'M') { const d = new Date(t * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000; }
+    return day * 86400;
+  }
+
+  /** Updated 1D/1W/1M bars → the groups they belong to, rebuilt from all their bars. */
+  merge(updates) {
+    let first = Infinity;
+    for (const b of updates) {
+      let i = this.base.length - 1;
+      while (i >= 0 && this.base[i].time > b.time) i--;
+      if (i >= 0 && this.base[i].time === b.time) this.base[i] = b;
+      else this.base.splice(i + 1, 0, b);
+      first = Math.min(first, b.time);
+    }
+    if (first === Infinity) return [];
+    const key = multiKey(first, this.tf, this.tradingDays);
+    let i = this.base.length;
+    while (i > 0 && multiKey(this.base[i - 1].time, this.tf, this.tradingDays) >= key) i--;
+    return groupMulti(this.base.slice(i), this.tf, this.tradingDays);
+  }
+
+  subscribe(cb) {
+    this.inner.subscribe({ ...cb, bars: (b) => { const out = this.merge(b || []); if (out.length) cb.bars(out); } });
+  }
+
+  close() { this.inner.close(); }
+}
+
 const FYERS_TZ_OFFSET = 5 * 3600 + 30 * 60;
 
 function fyersChartBars(rows, offset = FYERS_TZ_OFFSET) {
@@ -918,6 +1003,8 @@ class FxFeed {
 }
 
 export function createFeed(symbol, tf) {
+  const base = multiBase(tf);
+  if (base) return new MultiFeed(createFeed(symbol, base), tf);
   const { source, ticker } = parseSymbol(symbol);
   if (source === 'BINANCE' || source === 'BINANCEF') return new BinanceFeed(source, ticker, tf);
   if (source === 'COINBASE') return new CoinbaseFeed(ticker, tf);

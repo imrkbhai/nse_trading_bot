@@ -4,6 +4,7 @@
 
 import { t, locale } from './i18n.js';
 import { esc } from './util.js';
+import { askConfirm } from './confirm-dialog.js';
 import { historyReady, historyStatus, onHistoryStatus, watchDownloads, cancelDownload, deleteHistory, saveHistorySettings, formatBytes } from './history.js';
 
 const $ = (s) => document.querySelector(s);
@@ -107,7 +108,7 @@ function wireSettings() {
   $('#set-hist-auto').addEventListener('change', (e) => saveHistorySettings({ auto: e.target.checked }).then(fill).catch(() => {}));
   $('#set-hist-cap').addEventListener('change', (e) => saveHistorySettings({ capGB: Number(e.target.value) }).then(fill).catch(() => {}));
   $('#set-hist-delete').addEventListener('click', async () => {
-    if (!window.confirm(t('hist.set.deleteConfirm'))) return;
+    if (!await askConfirm(t('hist.set.deleteConfirm'), { ok: t('hist.set.deleteAll') })) return;
     fill(await deleteHistory());
   });
   const connect = async () => {

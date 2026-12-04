@@ -83,7 +83,7 @@ def build_chain(response: dict, window: int = DISPLAY_STRIKES) -> dict:
     call_oi, put_oi = leg_sum("CE", "oi"), leg_sum("PE", "oi")
     call_chg, put_chg = leg_sum("CE", "oich"), leg_sum("PE", "oich")
     vix = data.get("indiavixData") or {}
-    return {
+    result = {
         "spot": {"ltp": spot_ltp, "change": spot.get("ltpch"), "change_pct": spot.get("ltpchp")},
         "atm": atm,
         "expiries": [{"date": e.get("date"), "ts": str(e.get("expiry")), "monthly": e.get("expiry_flag") == "M"}
@@ -98,14 +98,25 @@ def build_chain(response: dict, window: int = DISPLAY_STRIKES) -> dict:
         "put_oi_chg_lakh": round(put_chg / 1e5, 2),
         "vix": vix.get("ltp"),
         "vix_chg_pct": vix.get("ltpchp"),
-        "updated": int(time.time() * 1000),
+        "updated": response.get("updated") or int(time.time() * 1000),
+        "source": response.get("source", "fyers"),
     }
+    for key in ("source_label", "data_date", "data_note"):
+        if response.get(key) is not None:
+            result[key] = response[key]
+    return result
 
 
 class OptionChainService:
-    def __init__(self, fetch: Callable[[dict], dict], symbol: str = SPOT_SYMBOL):
+    def __init__(
+        self,
+        fetch: Callable[[dict], dict],
+        symbol: str = SPOT_SYMBOL,
+        fallback: Optional[Callable[[str, int], dict]] = None,
+    ):
         self._fetch = fetch
         self.symbol = symbol
+        self._fallback = fallback
         self._cache: Dict[str, tuple] = {}
         self._lock = threading.Lock()
 
@@ -115,7 +126,23 @@ class OptionChainService:
             hit = self._cache.get(key)
             if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
                 return hit[1]
-            out = build_chain(self._fetch({"symbol": self.symbol, "strikecount": FETCH_STRIKES,
-                                           "timestamp": expiry_ts or ""}), window)
+            try:
+                out = build_chain(self._fetch({"symbol": self.symbol, "strikecount": FETCH_STRIKES,
+                                               "timestamp": expiry_ts or ""}), window)
+                out["source_label"] = "Fyers live"
+                if expiry_ts:
+                    out["selected_expiry"] = expiry_ts
+                elif out["expiries"]:
+                    out["selected_expiry"] = out["expiries"][0]["ts"]
+            except Exception as live_error:
+                if self._fallback is None:
+                    raise
+                try:
+                    out = self._fallback(expiry_ts, window)
+                except Exception as archive_error:
+                    raise OptionChainError(
+                        f"Fyers live chain unavailable ({live_error}); "
+                        f"NSE end-of-day fallback unavailable ({archive_error})"
+                    ) from live_error
             self._cache[key] = (time.monotonic(), out)
             return out

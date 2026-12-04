@@ -84,6 +84,16 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["timestamp"], "1794219000")
 
+    def test_uses_explicit_fallback_after_fyers_failure(self):
+        fallback = lambda expiry, window: {"source": "nse_eod", "selected_expiry": expiry}
+        service = OptionChainService(
+            lambda params: {"s": "error", "message": "expired"},
+            fallback=fallback,
+        )
+        result = service.chain("1794219000")
+        self.assertEqual(result["source"], "nse_eod")
+        self.assertEqual(result["selected_expiry"], "1794219000")
+
 
 class FakeHistory:
     def __init__(self):
@@ -119,13 +129,23 @@ class RouteTests(unittest.TestCase):
         self.assertIn(b'EMA 20', response_page.data)
         self.assertIn(b'VWAP', response_page.data)
         self.assertNotIn(b'<th>POC</th>', response_page.data)
-        self.assertIn(b'NIFTY SMC', response_page.data)
+        self.assertNotIn(b'NIFTY SMC', response_page.data)
+        self.assertNotIn(b'id="nowBar"', response_page.data)
+        self.assertNotIn(b'id="kronosBar"', response_page.data)
         self.assertIn(b"/api/fno/option-chart", response_page.data)
+        self.assertNotIn(b"Option Analytics & Payoff Lab", response_page.data)
+        self.assertNotIn(b'id="optionAnalytics"', response_page.data)
+        self.assertNotIn(b'id="strategyTemplate"', response_page.data)
+        self.assertIn(b'id="ocBody"', response_page.data)
+        self.assertNotIn(b'id="oiSignalPanel"', response_page.data)
+        self.assertNotIn(b'id="oiSignalCriteria"', response_page.data)
+        self.assertNotIn(b'Strategy payoff explorer', response_page.data)
 
     def test_chain_route(self):
         client = create_app(option_chain=OptionChainService(lambda p: response())).test_client()
         data = client.get("/api/fno/chain").get_json()
         self.assertEqual(data["atm"], 23800)
+        self.assertEqual(data["oi_signal"]["signal"], "BUY_CE")
         self.assertEqual(client.get("/api/fno/chain?expiry=abc").status_code, 400)
 
     def test_chain_route_reports_fyers_errors(self):
@@ -133,6 +153,25 @@ class RouteTests(unittest.TestCase):
         resp = client.get("/api/fno/chain")
         self.assertEqual(resp.status_code, 502)
         self.assertIn("nope", resp.get_json()["error"])
+
+    def test_analytics_and_payoff_routes_are_read_only(self):
+        fyers_client = FakeFyersClient()
+        client = create_app(
+            india_market=SimpleNamespace(client=fyers_client),
+            option_chain=OptionChainService(lambda p: response()),
+        ).test_client()
+
+        analytics = client.get("/api/fno/analytics").get_json()
+        self.assertEqual(analytics["source"], "fyers")
+        self.assertEqual(len(analytics["strategy_templates"]), 34)
+        self.assertIn("updated", analytics)
+        self.assertIn("iv_smile", analytics)
+        payoff_response = client.get("/api/fno/payoff?strategy=long_straddle")
+        self.assertEqual(payoff_response.status_code, 200)
+        self.assertEqual(len(payoff_response.get_json()["scenarios"]), 41)
+        self.assertIn("updated", payoff_response.get_json())
+        self.assertEqual(client.get("/api/fno/payoff?strategy=long_straddle&units=bad").status_code, 400)
+        self.assertEqual(client.get("/api/fno/analytics?risk_free_rate=nan").status_code, 400)
 
     def test_option_chart_route_returns_current_contract_candles(self):
         fyers_client = FakeFyersClient()

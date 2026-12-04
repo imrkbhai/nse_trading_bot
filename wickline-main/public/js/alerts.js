@@ -3,6 +3,7 @@
 import { QuoteStream } from './datafeed.js';
 import { store, uid } from './util.js';
 import { t } from './i18n.js';
+import { alertLineStyle } from './alert-line-style.js';
 
 /** Condition id -> its label (the ids are what alerts store). */
 export const CONDITIONS = { cross: t('alert.cond.cross'), up: t('alert.cond.up'), down: t('alert.cond.down') };
@@ -34,11 +35,21 @@ export class AlertManager {
 
   get activeCount() { return this.items.filter((a) => a.active).length; }
 
-  add({ symbol, condition, price, message }) {
-    const a = { id: uid(), symbol, condition, price: Number(price), message: message || '', active: true, created: Date.now() };
+  add({ symbol, condition, price, message, line }) {
+    const a = { id: uid(), symbol, condition, price: Number(price), message: message || '',
+      line: alertLineStyle(line), active: true, created: Date.now() };
     this.items.unshift(a);
     this.save();
     return a;
+  }
+
+  /** Appearance only: never re-arm, reset the observed price, or change the alert condition. */
+  updateLine(id, patch) {
+    const a = this.items.find((x) => x.id === id);
+    if (!a) return false;
+    a.line = alertLineStyle({ ...alertLineStyle(a.line), ...patch });
+    this.save();
+    return true;
   }
 
   remove(id) { this.items = this.items.filter((a) => a.id !== id); this.save(); }

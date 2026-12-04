@@ -3,7 +3,7 @@
 
 import { TA } from './indicators.js';
 import { runBacktest } from './backtest.js';
-import { LIMITS, normalizeColorInput, markerSize } from './script-sanitize.js';
+import { LIMITS, normalizeColorInput, normalizeTimeInput, validInputKey, markerSize } from './script-sanitize.js';
 import { usesUtcTime } from './script-time.js';
 
 // Scripts can be shared publicly, so take away everything that reaches the network, the app's
@@ -181,32 +181,42 @@ function run({ code, data, inputs = {}, ctx = {} }) {
       out.meta.name = String(name || 'Untitled script').slice(0, 60);
       out.meta.short = String(opts.shortName || '').slice(0, 30);
       out.meta.overlay = !!opts.overlay;
+      if (opts.inputsInLegend === false) out.meta.inputsInLegend = false;
       if (opts.precision != null) out.meta.precision = Math.max(0, Math.min(10, Math.round(opts.precision)));
     },
     input(title, def, opts = {}) {
       if (out.inputs.length >= LIMITS.inputs) throw new Error(`input(): a script can have at most ${LIMITS.inputs} inputs`);
-      const key = `in${out.inputs.length}`;
-      // Only an explicit declaration enables the picker; hex-looking text and normal selects stay as-is.
+      if (opts.key !== undefined && !validInputKey(opts.key)) throw new Error(`input("${title}"): key must be an ASCII identifier of at most 48 characters`);
+      const key = opts.key ?? `in${out.inputs.length}`;
+      if (out.inputs.some((p) => p.key === key)) throw new Error(`input("${title}"): duplicate key "${key}"`);
+      // Native controls are opt-in; ordinary strings and selects keep their existing inference.
       // Explicit color wins over options, and never copies option lists or numeric constraints.
-      const type = opts.type === 'color' ? 'color' : typeof def === 'boolean' ? 'bool' : typeof def === 'string' ? (opts.options ? 'select' : 'text') : 'number';
+      const explicit = ['color', 'time', 'textarea'].includes(opts.type) ? opts.type : null;
+      const type = explicit || (typeof def === 'boolean' ? 'bool' : typeof def === 'string' ? (opts.options ? 'select' : 'text') : 'number');
       if (type === 'color') {
         def = normalizeColorInput(def);
         if (def === null) throw new Error(`input("${title}"): color default must be a #RRGGBB string (six hex digits)`);
       }
+      if (type === 'time' && !normalizeTimeInput(def)) throw new Error(`input("${title}"): a time default must be HH:MM (00:00–23:59)`);
+      if (type === 'textarea' && typeof def !== 'string') throw new Error(`input("${title}"): default must be text`);
       if (type === 'number' && !Number.isFinite(def)) throw new Error(`input("${title}"): default must be a number, true/false or text`);
       if (typeof def === 'string' && def.length > LIMITS.text) throw new Error(`input("${title}"): text can be at most ${LIMITS.text} characters`);
       const options = type === 'select' ? Array.from(opts.options, String) : undefined;
       if (options && (options.length > LIMITS.options || options.some((o) => o.length > LIMITS.optionText))) {
         throw new Error(`input("${title}"): at most ${LIMITS.options} options of up to ${LIMITS.optionText} characters`);
       }
+      const metadataText = (v, max) => typeof v === 'string' ? v.slice(0, max) : undefined;
       out.inputs.push({ key, title: String(title), def, type, options,
-        min: type === 'color' ? undefined : opts.min, max: type === 'color' ? undefined : opts.max, step: type === 'color' ? undefined : opts.step });
-      const v = inputs[key];
+        min: type === 'color' ? undefined : opts.min, max: type === 'color' ? undefined : opts.max, step: type === 'color' ? undefined : opts.step,
+        group: metadataText(opts.group, 60), inline: metadataText(opts.inline, 40), hideLabel: opts.hideLabel === true,
+        tooltip: metadataText(opts.tooltip, 240) });
+      const v = Object.hasOwn(inputs, key) ? inputs[key] : undefined;
       if (type === 'color') return normalizeColorInput(v) || def;
       if (v === undefined) return def;
+      if (type === 'time') return normalizeTimeInput(v) || def;
       if (type === 'number') return Number.isFinite(Number(v)) ? Number(v) : def;
       if (type === 'bool') return !!v;
-      return String(v);
+      return String(v).slice(0, LIMITS.text);
     },
     plot(series, opts = {}) {
       if (out.plots.length >= LIMITS.plots) throw new Error(`plot(): a script can draw at most ${LIMITS.plots} plots`);
@@ -224,6 +234,7 @@ function run({ code, data, inputs = {}, ctx = {} }) {
         type: STYLES.includes(opts.style) ? opts.style : 'line',
         width: opts.width ? Math.max(1, Math.min(4, Number(opts.width))) : undefined,
         values: Float64Array.from(values),
+        ...(opts.editable === false ? { editable: false } : {}),
       });
       return key;
     },
@@ -477,6 +488,10 @@ async function runPine({ code, data, ctx = {} }) {
     const { PineTS } = await import('../vendor/pinets.min.browser.es.js');
     const n = data.time.length;
     const offset = Number.isFinite(ctx.tzOffset) ? ctx.tzOffset : 0;
+    const timeframe = ctx.tfSec === 86400 ? 'D'
+      : ctx.tfSec === 604800 ? 'W'
+        : ctx.tfSec === 2629800 ? 'M'
+          : Number.isFinite(ctx.tfSec) && ctx.tfSec > 0 ? String(ctx.tfSec / 60) : '60';
     const bars = Array.from({ length: n }, (_, i) => {
       const time = Number.isFinite(data.utcTime?.[i]) ? data.utcTime[i] : data.time[i] - offset;
       return {
@@ -484,7 +499,7 @@ async function runPine({ code, data, ctx = {} }) {
         open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i], volume: data.volume[i],
       };
     });
-    const pine = new PineTS(bars);
+    const pine = new PineTS(bars, ctx.symbol, timeframe, n);
     const settings = ctx.strategy && typeof ctx.strategy === 'object' ? ctx.strategy : {};
     const overrides = {};
     if (Number.isFinite(settings.initialCapital)) overrides.initial_capital = settings.initialCapital;

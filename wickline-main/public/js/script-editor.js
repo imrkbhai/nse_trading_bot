@@ -4,6 +4,7 @@ import { scriptStore, TEMPLATES, engine, syncPineScripts, savePineScript, delete
 import { openPublish } from './community.js';
 import { $, esc, store } from './util.js';
 import { t, locale } from './i18n.js';
+import { askConfirm } from './confirm-dialog.js';
 import { PINE_RESOURCES, PINE_RESOURCE_SOURCE } from './pine-resources.js';
 
 const KEYWORDS = new Set(['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'of', 'in', 'new',
@@ -124,14 +125,15 @@ export class ScriptEditor {
     this.text.addEventListener('scroll', () => this.syncScroll());
     this.text.addEventListener('keydown', (e) => this.onKey(e));
     this.nameInput.addEventListener('input', () => { this.dirty = true; });
-    this.select.addEventListener('change', () => {
-      if (this.select.value && this.confirmDiscard()) this.loadScript(this.select.value);
+    this.select.addEventListener('change', async () => {
+      const id = this.select.value;
+      if (id && await this.confirmDiscard()) this.loadScript(id);
       else this.select.value = this.current || '';
     });
-    this.languageSelect.addEventListener('change', () => {
+    this.languageSelect.addEventListener('change', async () => {
       const language = this.languageSelect.value === 'pine' ? 'pine' : 'javascript';
       if (language === this.language) return;
-      if (!this.confirmDiscard()) { this.languageSelect.value = this.language; return; }
+      if (!await this.confirmDiscard()) { this.languageSelect.value = this.language; return; }
       this.language = language;
       this.updateLanguageUI();
       this.loadTemplate(language === 'pine' ? PINE_TEMPLATES[0] : TEMPLATES[1]);
@@ -182,11 +184,11 @@ export class ScriptEditor {
       menu.style.overflowY = 'auto';
       menu.style.top = above >= below ? `${Math.max(8, r.top - menu.offsetHeight - 4)}px` : `${r.bottom + 4}px`;
     });
-    menu.addEventListener('click', (e) => {
+    menu.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-tpl]');
       if (!b) return;
       menu.hidden = true;
-      if (this.confirmDiscard()) {
+      if (await this.confirmDiscard()) {
         const index = Number(b.dataset.tpl);
         this.loadTemplate(this.language === 'pine' ? PINE_TEMPLATES[index] : TEMPLATES[index]);
       }
@@ -272,8 +274,9 @@ export class ScriptEditor {
     if (save) store.set('editorHeight', height);
   }
 
-  confirmDiscard() {
-    return !this.dirty || confirm(t('ed.confirmDiscard'));
+  /** Resolves true when there are no unsaved changes, or the user chose to discard them. */
+  async confirmDiscard() {
+    return !this.dirty || askConfirm(t('ed.confirmDiscard'), { ok: t('ed.discard') });
   }
 
   renderList() {
@@ -300,8 +303,8 @@ export class ScriptEditor {
   }
 
   /** Opens a script for editing (e.g. from the Indicators dialog). */
-  edit(id) {
-    if (id !== this.current && !this.confirmDiscard()) return;
+  async edit(id) {
+    if (id !== this.current && !await this.confirmDiscard()) return;
     if (id !== this.current) this.loadScript(id);
     this.open();
   }
@@ -458,11 +461,13 @@ export class ScriptEditor {
 
   async remove() {
     if (!this.current) return;
-    const s = scriptStore.get(this.current);
-    if (!s || !confirm(t('ed.confirmDelete', { name: s.name }))) return;
+    const id = this.current;
+    const s = scriptStore.get(id);
+    if (!s || !await askConfirm(t('ed.confirmDelete', { name: s.name }))) return;
+    if (this.current !== id) return;
     try {
       if (s.language === 'pine') await deletePineScript(s);
-      else scriptStore.remove(this.current);
+      else scriptStore.remove(id);
     } catch (err) {
       this.print('error', `Could not delete the saved script: ${err.message}`);
       return;

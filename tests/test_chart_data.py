@@ -121,6 +121,19 @@ class CatalogTests(unittest.TestCase):
         svc._catalog_retry_at = time.monotonic() - 1
         self.assertIn("XYZ", svc._load_catalog()["NSE"])
 
+    def test_catalog_fetch_uses_proxy_safe_timeouts(self):
+        timeouts = []
+
+        def fail_get(_url, timeout=None):
+            timeouts.append(timeout)
+            raise TimeoutError("offline")
+
+        svc, _ = service(get=fail_get)
+        symbols = svc.symbols("fyers")
+
+        self.assertIn("NIFTY", {symbol["ticker"] for symbol in symbols})
+        self.assertEqual(timeouts, [5, 5])
+
     def test_symbols_and_symbol_info(self):
         svc, _ = service()
         tickers = {s["ticker"]: s for s in svc.symbols("fyers")}

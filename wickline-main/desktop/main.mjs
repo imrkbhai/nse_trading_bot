@@ -3,7 +3,7 @@
 // any key, using the user's own internet connection — and shows the app in its own window.
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, copyFileSync, existsSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,40 @@ if (SMOKE) {
   const profile = path.join(os.tmpdir(), 'wickline-smoke-profile');
   rmSync(profile, { recursive: true, force: true });
   app.setPath('userData', profile);
+}
+
+// The Windows portable build keeps its data (charts, settings, downloaded history) in a
+// "Wickline-data" folder next to the .exe, so the app and its data move together. The first
+// start copies what an earlier version kept in the usual profile folder. Where the .exe sits in
+// a folder that can't be written to, the usual profile is used as before.
+const PORTABLE_DIR = process.env.PORTABLE_EXECUTABLE_DIR;
+if (PORTABLE_DIR && !SMOKE) {
+  const dir = path.join(PORTABLE_DIR, 'Wickline-data');
+  try {
+    if (!existsSync(dir)) {
+      const tmp = `${dir}.partial`;
+      rmSync(tmp, { recursive: true, force: true });
+      mkdirSync(tmp, { recursive: true });
+      copyProfile(app.getPath('userData'), tmp);
+      renameSync(tmp, dir); // only a finished copy is used
+    }
+    app.setPath('userData', dir);
+  } catch (e) {
+    console.warn(`Keeping the usual profile folder: ${PORTABLE_DIR} can't be written to (${e.code || e.message}).`);
+  }
+}
+
+/** Copies a profile folder, leaving out caches that are rebuilt anyway and files another copy has locked. */
+function copyProfile(from, to) {
+  const SKIP = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GrShaderCache', 'ShaderCache', 'Crashpad', 'blob_storage', 'LOCK', 'lockfile', 'SingletonLock']);
+  let entries;
+  try { entries = readdirSync(from, { withFileTypes: true }); } catch { return; } // no earlier data
+  for (const ent of entries) {
+    if (SKIP.has(ent.name)) continue;
+    const src = path.join(from, ent.name), dst = path.join(to, ent.name);
+    if (ent.isDirectory()) { mkdirSync(dst, { recursive: true }); copyProfile(src, dst); }
+    else if (ent.isFile()) { try { copyFileSync(src, dst); } catch { /* in use: skip */ } }
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

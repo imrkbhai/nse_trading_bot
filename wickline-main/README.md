@@ -88,6 +88,8 @@ A free, open-source charting platform.
   - **Sync across charts** (Layout menu): symbol, timeframe and crosshair, including pop-out windows. Change one chart and the rest follow.
   - Maximize any chart, or pop it out into its own window.
   - **Saved layouts** (Layout menu → Saved layouts): type a name to save every chart's symbol, timeframe, chart type and indicators, the arrangement, sync settings and divider sizes. Click a name to bring it all back; × deletes it. Drawings stay saved with each symbol, so they come back too.
+- **Price-axis quick actions:** hover the main price pane or its right scale and click **+** to open an alert at that price or place a horizontal drawing. The menu keeps the chosen price; horizontal lines use the normal drawing styles, saving and undo/redo. Indicator panes are excluded.
+  - Each alert's price line can be shown or hidden, colored, and set to solid, dashed or dotted when creating the alert. Click the alert line, its chart title/price label, or its gear in the Alerts list to change these settings later. Ordinary drawing bodies retain selection/drag priority; alert labels stay accessible at a shared level. Hiding the line does not disable the alert; older alerts keep their visible orange dashed line. Dotted alert lines use clearly separated 2px dots so they remain distinguishable at fractional display scales and under the crosshair.
 - **Chart types:** candles, hollow candles, Heikin Ashi, bars, line, line with markers, step line, area, baseline, columns.
 - **Timeframes:** any number of minutes or hours: 1m, 2m, 3m, 10m, 45m, 90m, 1H, 3H, 6H, 12H… plus D, W and M, on every source (built from the exchange's own candles where it has no such interval, live too).
   - Star your favourites in the ▾ menu next to the timeframe buttons to keep them in the header.
@@ -177,7 +179,7 @@ A free, open-source charting platform.
 
 | Your computer | File |
 | --- | --- |
-| **Windows** (almost every PC) | `Wickline-for-Windows-Portable-x.y.z.exe` (no install, just run it), or the installer `Wickline-for-Windows-Setup-x.y.z.exe` (adds a Start menu entry, updates itself) |
+| **Windows** (almost every PC) | `Wickline-for-Windows-Portable-x.y.z.exe` (no install, just run it; it keeps its data in a `Wickline-data` folder next to the .exe), or the installer `Wickline-for-Windows-Setup-x.y.z.exe` (adds a Start menu entry, updates itself) |
 | **Mac with Apple silicon** (M1, M2, M3, M4 and later) | `Wickline-for-Mac-Apple-Silicon-x.y.z.dmg`. First launch: macOS warns once. **Don't click Move to Trash**: click **Cancel** (or **Done**), then **System Settings → Privacy & Security → Open Anyway** |
 | Mac with an Intel processor (older Macs) | `Wickline-Intel-Mac-x.y.z.dmg` |
 | Linux | `Wickline-Linux-x.y.z.AppImage` (any distribution, updates itself) or `Wickline-Linux-x.y.z.deb` (Debian, Ubuntu). Also as a Flatpak from [FlatPark](https://flatpark.org/apps/io.github.keptaduona.Wickline/) (community-maintained, packages the official AppImage) |
@@ -391,7 +393,7 @@ UTC provenance: Yahoo retains its original epoch timestamps, including historica
   - Each script runs in a Web Worker of its own, with no access to the page, your data or the DOM. A script can only change things inside its own worker, so it can't touch another script's results.
   - Inside the worker, scripts have no network or storage: `fetch`, WebSockets, `importScripts`, IndexedDB and the like are removed before any script runs, and so is the worker's own messaging. In the desktop app, the worker can't reach the network at all.
   - Everything a script sends back (names, colors, settings, numbers, trades) is checked before the app uses it, and a result that is too large, or doesn't have one value per bar, is refused with an error.
-- **Time limit:** a script is stopped after 3 seconds, so an endless loop can't freeze the app.
+- **Time limit:** JavaScript scripts are stopped after 10 seconds and Pine scripts after 60 seconds, so an endless loop can't freeze the app.
 - **Errors:** shown in the editor's console and on the chart, with the line number.
 - **Live updates:** saving a script updates every chart that uses it.
 - **Your own judgment:** a script can't harm your computer, but its signals can be wrong. Read a strategy before you trade on it.

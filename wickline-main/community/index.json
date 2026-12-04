@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-28T08:27:37Z",
+  "updated": "2026-12-02T10:04:39Z",
   "scripts": [
     {
       "id": "wickline-ema-cross-signals",
@@ -328,7 +328,7 @@
       "id": "25-bar-count",
       "issue": 25,
       "name": "Bar Count",
-      "description": "Numbers intraday candles with even-numbered labels, configurable session resets, system time zone detection and automatic daylight-saving adjustment. Hidden on daily and higher timeframes; text-only labels require marker-size API support, while older builds show circles.",
+      "description": "Numbers intraday bars every X candles, with Beijing 08:00 / New York 09:30 resets, custom time zones, DST handling and configurable label colors. Uses true UTC timestamps for session resets.",
       "kind": "indicator",
       "tags": [
         "bar-count",
@@ -339,11 +339,11 @@
       ],
       "author": "Tonylo-lab",
       "created": "2026-11-28T08:26:56Z",
-      "updated": "2026-11-28T08:27:37Z",
+      "updated": "2026-12-02T10:04:39Z",
       "likes": 0,
       "file": "scripts/25-bar-count.js",
-      "size": 7082,
-      "sha256": "96e99ed574c7f343d2bb750060813b9c1887f588fec1dd56aebec114850c28b0"
+      "size": 8209,
+      "sha256": "9429f66e3704f40990305bf64db9ffd75d192912db1538bdf0dfdbc5790961f6"
     }
   ]
 }

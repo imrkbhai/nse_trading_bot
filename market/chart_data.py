@@ -61,6 +61,7 @@ AUTH_RETRY_SECONDS = 30      # don't re-send a rejected Fyers token on every cha
 FAILURE_RETRY_SECONDS = 15   # other Fyers failures pause just that symbol
 RATE_LIMIT_RETRIES = 4       # waits of 0.5 s, 1 s, 1.5 s, 2 s between attempts
 RATE_LIMIT_WAIT_SECONDS = 0.5
+CATALOG_REQUEST_TIMEOUT_SECONDS = 5
 
 
 def _is_rate_limited(resp: dict) -> bool:
@@ -328,7 +329,7 @@ class ChartDataService:
             catalog: Dict[str, Dict[str, dict]] = {}
             for exch, url in MASTER_URLS.items():
                 try:
-                    resp = self._get(url, timeout=60)
+                    resp = self._get(url, timeout=CATALOG_REQUEST_TIMEOUT_SECONDS)
                     resp.raise_for_status()
                     catalog[exch] = parse_master(exch, resp.text)
                 except Exception as exc:

@@ -82,13 +82,6 @@
   .oc-chart-legend span { white-space: nowrap; }
   .oc-chart-legend i { display: inline-block; width: 10px; height: 2px; margin: 0 4px 3px 0; }
 
-  /* ── Now bar ─────────────────────────────────────────────────── */
-  .now-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 14px; font-size: .84rem;
-             background: var(--card-bg); border: 1px solid var(--border); border-left: 4px solid #444; border-radius: 10px; }
-  .now-bar.open-ce { border-left-color: var(--green); } .now-bar.open-pe { border-left-color: var(--red); }
-  .now-bar.open-ce.open-pe { border-left-color: var(--cyan); }
-  .now-trade { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-  .now-today { margin-left: auto; white-space: nowrap; }
   @media (max-width: 768px) { .oc-hide-sm { display: none; } .oc-foot { grid-template-columns: repeat(3, 1fr); } }
 </style>
 </head>
@@ -117,14 +110,6 @@
 
 <div class="container-fluid px-3 pt-3">
 
-  <!-- ── Now: open trade + today's result ────────────────────────────────────────── -->
-  <div class="now-bar mb-3" id="nowBar"><span class="dim">Loading…</span></div>
-
-  <!-- ── Kronos AI forecast (github.com/shiyu-coder/Kronos) ────────────────────────── -->
-  {% set kronos_symbols = [["NSE:NIFTY50-INDEX", "NIFTY 50"], ["NSE:NIFTYBANK-INDEX", "BANK NIFTY"], ["NSE:FINNIFTY-INDEX", "FIN NIFTY"], ["BSE:SENSEX-INDEX", "SENSEX"]] %}
-  {% set kronos_default = "NSE:NIFTY50-INDEX" %}
-  {% include "_kronos_bar.html" %}
-
   <!-- ── Option Chain (ATM ± 5) ────────────────────────────────────────────── -->
   <div class="mb-3">
     <div class="section-title">Option Chain · ATM ± 5 strikes <span id="ocTraded" style="color:var(--cyan);text-transform:none;letter-spacing:0"></span></div>
@@ -135,6 +120,7 @@
         <span class="d-flex flex-wrap gap-1 ms-2" id="ocExpiries"></span>
         <span class="ms-auto small dim" id="ocUpdated">Loading…</span>
       </div>
+      <div id="ocSourceNote" class="small px-3 py-2 dim" hidden></div>
       <div id="optionChartPanel" hidden>
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
           <strong id="optionChartTitle">Option chart</strong>
@@ -384,7 +370,6 @@ function updateTradeStatus(s) {
   liveStatus = s;
   if (!replayMode) trades.filter(t => !exitOf(t)).forEach(renderTrade);
   syncChainToTraded();
-  renderNowBar();
 }
 
 // ── SSE ───────────────────────────────────────────────────────────────────
@@ -484,7 +469,6 @@ function loadDays(from, to, quiet, source = 'fyers') {
       if (!ok) { $('replayInfo').innerHTML = `<span class="text-danger">${ocEsc(b.error || 'Could not load signals')}</span>`; return; }
       showSignals(b.days.flatMap(day => day.signals));
       const live = forTab === 'live';
-      if (live) { todayStats = summarize(trades); renderNowBar(); }
       $('replayInfo').innerHTML = (live ? '<div style="color:var(--cyan)">● Live — today, refreshed every minute</div>' : '') +
         (b.days.map(replaySummary).join('') || (live ? 'No trading session today' : 'No trading days in range'));
       if (!trades.length) $('sigBody').innerHTML = `<tr id="emptyRow"><td colspan="9"><div class="empty-state">${live ? 'No trades yet today' : 'No trades in the selected dates'}</div></td></tr>`;
@@ -532,8 +516,6 @@ function clearTable() {
 // ── Option chain (ATM ± 5) ─────────────────────────────────────────────────────────
 let ocExpiry = '';let ocUserPicked = false;     // once the user picks an expiry, stop following the traded one
 let ocExpiryList = [];
-let ocLtp = {};               // "25000CE" -> LTP, for the expiry on screen
-let todayStats = null;
 let optionChart = null, optionChartSeries = null, optionVwapSeries = null;
 let optionEma20Series = null, selectedOptionSymbol = '', optionChartResolution = '5';
 const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
@@ -578,46 +560,7 @@ function syncChainToTraded() {
   }
 }
 
-// ── Now bar ──────────────────────────────────────────────────────────────────────
-function summarize(list) {
-  const closed = list.map(exitOf).filter(Boolean).map(ev => ev.pnl_pts).filter(v => v != null);
-  return { count: list.length, wins: closed.filter(v => v > 0).length, losses: closed.filter(v => v < 0).length,
-           net: closed.reduce((a, v) => a + v, 0) };
-}
-
-function renderNowBar() {
-  const s = liveStatus, n = istNow();
-  const today = s && s.session === n.day;
-  const parts = [], classes = [];
-  for (const k of ['ce', 'pe']) {
-    if (!today || !s[`in_${k}_trade`]) continue;
-    const opt = parseOption(s[`${k}_symbol`]) || {};
-    const entry = s[`${k}_entry`], sl = s[`${k}_sl`], t1Done = s[`${k}_t1_done`];
-    const target = t1Done ? s[`${k}_target2`] : s[`${k}_target1`];
-    const now = ocLtp[`${opt.strike}${opt.kind}`] ?? s[`${k}_price`];
-    const booked = t1Done ? (s.t1_book_pct || 50) / 100 : 0;
-    const pnl = now == null ? null : booked * (s[`${k}_target1`] - entry) + (1 - booked) * (now - entry);
-    classes.push(`open-${k}`);
-    parts.push(`<span class="now-trade">${typeBadge('BUY_' + k.toUpperCase())}
-      <b>${opt.strike || ''} ${opt.kind || ''}</b>
-      <span><span class="dim">entry</span> ${fmt(entry)} <span class="dim">→ now</span> <b>${fmt(now)}</b> ${pnlSpan(pnl)}</span>
-      <span style="color:var(--orange)"><span class="dim">SL</span> ${fmt(sl)}${now != null ? ` <span class="dim">(${fmt(now - sl)} away)</span>` : ''}</span>
-      <span style="color:var(--cyan)"><span class="dim">${t1Done ? 'TP2' : 'TP1'}</span> ${fmt(target)}${now != null ? ` <span class="dim">(${fmt(Math.max(0, target - now))} to go)</span>` : ''}</span>
-      ${t1Done ? `<span class="dim">T1 ✓ ${(booked * 100).toFixed(0)}% booked, original SL unchanged</span>` : ''}</span>`);
-  }
-  if (!parts.length) {
-    const legs = today ? tradedLegs() : [];
-    parts.push(`<span class="dim">${!n.weekday || n.mins >= SESSION_END + 15 || n.mins < SESSION_START - 15 ? 'Market closed — no open trade'
-      : 'No open trade' + (legs.length ? ' · watching ' + legs.map(l => `${l.strike} ${l.kind}`).join(' / ') : '')}</span>`);
-  }
-  const t = todayStats;
-  const todayHtml = t ? `<span class="now-today"><span class="dim">Today</span> ${t.count} trade${t.count === 1 ? '' : 's'}` +
-    (t.wins + t.losses ? ` · ${t.wins}W / ${t.losses}L` : '') + ` · <span class="dim">net</span> ${pnlSpan(t.net) || '0.00'} pts</span>` : '';
-  $('nowBar').className = 'now-bar mb-3 ' + classes.join(' ');
-  const smcHtml = today && s.spot_smc_context
-    ? `<span><span class="dim">NIFTY SMC</span> ${ocEsc(s.spot_smc_context)}</span>` : '';
-  $('nowBar').innerHTML = [parts.join('<span class="dim">|</span>'), smcHtml, todayHtml].filter(Boolean).join('<span class="dim">|</span>');
-}const ocEsc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const ocEsc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const ocNum = (v, d = 2) => (v == null || isNaN(v)) ? '—' : (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
 const ocPct = v => (v == null || isNaN(v)) ? '' : `<span class="${v >= 0 ? 'oc-up' : 'oc-dn'}">${v >= 0 ? '+' : ''}${(+v).toFixed(2)}%</span>`;
 const ocChg = v => (v == null || isNaN(v)) ? '—' : `<span class="${v >= 0 ? 'oc-up' : 'oc-dn'}">${v > 0 ? '+' : ''}${ocNum(v)}</span>`;
@@ -640,14 +583,11 @@ function renderChain(c) {
   const traded = tradedLegs().filter(l => onExpiry(l, shown));
   const isTraded = (strike, kind) => traded.some(l => l.strike === strike && l.kind === kind);
   const tag = '<span class="oc-tag">TRADED</span>';
-  ocLtp = {};
   const maxOi = Math.max(1, ...c.rows.flatMap(r => [r.ce ? r.ce.oi_lakh : 0, r.pe ? r.pe.oi_lakh : 0]));
   let html = '', spotDrawn = false;
   for (const r of c.rows) {
     if (!spotDrawn && r.strike > spot) { html += '<tr class="oc-spotline"><td colspan="7"></td></tr>'; spotDrawn = true; }
     const ce = r.ce || {}, pe = r.pe || {};
-    if (traded.length && ce.ltp != null) ocLtp[`${r.strike}CE`] = ce.ltp;
-    if (traded.length && pe.ltp != null) ocLtp[`${r.strike}PE`] = pe.ltp;
     const ceItm = r.strike < spot ? 'itm-ce' : '', peItm = r.strike > spot ? 'itm-pe' : '';
     const ceT = isTraded(r.strike, 'CE'), peT = isTraded(r.strike, 'PE');
     const ceBar = `<span class="oc-bar ce" style="width:${(ce.oi_lakh || 0) / maxOi * 100}%"></span>`;
@@ -670,8 +610,11 @@ function renderChain(c) {
   $('ocPutOi').textContent = ocNum(c.put_oi_lakh);
   $('ocCallChg').innerHTML = ocChg(c.call_oi_chg_lakh);
   $('ocPutChg').innerHTML = ocChg(c.put_oi_chg_lakh);
-  $('ocUpdated').textContent = 'Updated ' + new Date(c.updated).toLocaleTimeString('en-IN');
-  renderNowBar();
+  $('ocUpdated').textContent = 'Updated ' + new Date(c.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST';
+  const sourceNote = $('ocSourceNote');
+  sourceNote.hidden = false;
+  sourceNote.textContent = c.data_note || `${c.source_label || 'Fyers live'} · ${c.source === 'nse_eod' ? 'archive data is not live' : 'live chain'}`;
+  sourceNote.style.color = c.source === 'nse_eod' ? 'var(--yellow)' : '';
 }
 
 function optionChartButton(leg, kind, strike) {
