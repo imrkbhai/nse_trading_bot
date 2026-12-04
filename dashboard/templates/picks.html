@@ -33,6 +33,15 @@
   li.ok { color: #9be9a8; } li.bad { color: #ffa198; }
   .note { font-size: .74rem; color: var(--muted); margin-top: 16px; line-height: 1.5; }
   .empty { color: var(--muted); padding: 20px 0; }
+  .candidate-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 18px; }
+  .candidate-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+  .candidate-table { width: 100%; border-collapse: collapse; font-size: .8rem; white-space: nowrap; }
+  .candidate-table th { color: var(--muted); font-size: .7rem; text-transform: uppercase; background: #1c2128; }
+  .candidate-table th, .candidate-table td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+  .candidate-table tbody tr[data-symbol] { cursor: pointer; }
+  .candidate-table tbody tr[data-symbol]:hover { background: #1c2128; }
+  .candidate-table .up { color: var(--green); } .candidate-table .down { color: var(--red); }
+  .candidate-scroll { overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -43,9 +52,25 @@
     <div class="live"><span id="count"></span><span class="pill" id="livePill">—</span><span id="updated">Loading…</span></div>
   </div>
   <div class="msg" id="msg" hidden></div>
+  <div class="note">Only setups scoring 80 or higher are shown.</div>
+  <section class="candidate-panel">
+    <div class="candidate-head">
+      <div>
+        <div class="section">Top 10 Intraday Candidates · 9:20 IST</div>
+        <div class="note">NIFTY 50 stocks ranked by traded volume (55%) and day range (45%). Watchlist only; not a trade recommendation.</div>
+      </div>
+      <span class="note" id="candidateCapturedAt"></span>
+    </div>
+    <div class="candidate-scroll">
+      <table class="candidate-table">
+        <thead><tr><th>#</th><th>Symbol</th><th>Price</th><th>Change</th><th>Volume</th><th>Day range</th><th>Activity score</th><th>Bias</th></tr></thead>
+        <tbody id="intradayCandidates"><tr><td colspan="8" class="empty">Available after 9:20 IST when live quotes are ready</td></tr></tbody>
+      </table>
+    </div>
+  </section>
   <div class="cols">
-    <div><div class="section" style="color:var(--green)">Long setups<b id="nL"></b></div><div id="longs" class="empty">Loading…</div></div>
-    <div><div class="section" style="color:var(--red)">Short setups<b id="nS"></b></div><div id="shorts" class="empty">Loading…</div></div>
+    <div><div class="section" style="color:var(--green)">Long setups · score ≥80<b id="nL"></b></div><div id="longs" class="empty">Loading…</div></div>
+    <div><div class="section" style="color:var(--red)">Short setups · score ≥80<b id="nS"></b></div><div id="shorts" class="empty">Loading…</div></div>
   </div>
   <div class="note">Score 0–100 (method adapted from daily_stock_analysis): daily trend MA5/10/20 30 · distance from MA5 20 (no chasing beyond 5%) ·
     volume pace 15 · MA5/MA10 support 10 · MACD 15 · RSI 10. <b>BUY/SELL</b> = score ≥ 70, daily trend on your side and price on the right side of
@@ -56,6 +81,45 @@
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = (v, d = 2) => v == null ? '—' : (+v).toLocaleString('en-IN', {minimumFractionDigits: d, maximumFractionDigits: d});
 const pct = v => `${v > 0 ? '+' : ''}${(+v).toFixed(2)}%`;
+const dir = v => v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
+
+function renderCandidates(snapshot) {
+  const body = document.getElementById('intradayCandidates');
+  const capturedAt = document.getElementById('candidateCapturedAt');
+  if (!snapshot.intraday_candidates_ready) {
+    body.innerHTML = '<tr><td colspan="8" class="empty">Available after 9:20 IST when live quotes are ready</td></tr>';
+    capturedAt.textContent = '';
+    return;
+  }
+
+  capturedAt.textContent = snapshot.intraday_candidates_at
+    ? `Captured ${new Date(snapshot.intraday_candidates_at).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'})} IST`
+    : '';
+  const candidates = snapshot.intraday_candidates || [];
+  body.innerHTML = candidates.length ? candidates.map((candidate, index) => `
+    <tr data-symbol="${esc(candidate.symbol)}">
+      <td>${index + 1}</td>
+      <td><strong>${esc(candidate.name)}</strong></td>
+      <td>${num(candidate.ltp)}</td>
+      <td class="${dir(candidate.change_pct)}">${pct(candidate.change_pct)}</td>
+      <td>${Number(candidate.volume).toLocaleString('en-IN', {maximumFractionDigits: 0})}</td>
+      <td>${Number(candidate.range_pct).toFixed(2)}%</td>
+      <td>${Number(candidate.score).toFixed(1)}</td>
+      <td class="${dir(candidate.change_pct)}">${candidate.change_pct > 0 ? 'UP' : candidate.change_pct < 0 ? 'DOWN' : 'FLAT'}</td>
+    </tr>`).join('') : '<tr><td colspan="8" class="empty">No liquid NIFTY 50 candidates were available at capture time</td></tr>';
+}
+
+async function loadCandidates() {
+  const body = document.getElementById('intradayCandidates');
+  try {
+    const response = await fetch('/api/market/india');
+    const snapshot = await response.json();
+    if (!response.ok) throw new Error(snapshot.error || response.statusText);
+    renderCandidates(snapshot);
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="8" class="empty">Intraday candidates unavailable: ${esc(err.message)}</td></tr>`;
+  }
+}
 
 function card(p) {
   const c = p.side === 'LONG' ? 'var(--green)' : 'var(--red)';
@@ -75,7 +139,7 @@ function card(p) {
 function fill(id, list) {
   const el = document.getElementById(id);
   el.className = list.length ? '' : 'empty';
-  el.innerHTML = list.length ? list.map(card).join('') : 'No setups scoring 60+ right now';
+  el.innerHTML = list.length ? list.map(card).join('') : 'No setups scoring 80+ right now';
 }
 
 document.querySelector('.cols').addEventListener('click', e => {
@@ -83,8 +147,16 @@ document.querySelector('.cols').addEventListener('click', e => {
   if (r) window.open(`/chart?symbol=${encodeURIComponent('NSE:' + r.dataset.symbol)}&tf=5`, '_blank', 'noopener');
 });
 
+document.getElementById('intradayCandidates').addEventListener('click', e => {
+  const row = e.target.closest('tr[data-symbol]');
+  if (!row) return;
+  const symbol = row.dataset.symbol.replace(/-EQ$/, '');
+  window.open(`/chart?symbol=${encodeURIComponent(symbol)}&tf=5`, '_blank', 'noopener');
+});
+
 async function load() {
   let open = false;
+  loadCandidates();
   try {
     const d = await (await fetch('/api/market/picks')).json();
     open = !!d.market_open;

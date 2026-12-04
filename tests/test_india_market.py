@@ -112,7 +112,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual([s["name"] for s in snap["gainers"]], ["AAA"])
         self.assertEqual([s["name"] for s in snap["losers"]], ["BBB"])
         self.assertEqual([s["name"] for s in snap["sectors"]], ["Auto", "IT"])
-        self.assertEqual([i["name"] for i in snap["indices"]], ["NIFTY 50"])
+        self.assertEqual([i["name"] for i in snap["indices"]], ["NIFTY 50", "NIFTY IT"])
         self.assertEqual(snap["stocks"][0]["industry"], "IT")
 
     def test_intraday_candidates_rank_volume_and_day_range(self):

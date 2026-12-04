@@ -13,6 +13,7 @@ reports/
 signal_history/
 .bot.lock
 *.log
+data/eod2_data/
 *.db
 *.db-shm
 *.db-wal

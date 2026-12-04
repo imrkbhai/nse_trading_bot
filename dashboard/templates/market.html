@@ -122,22 +122,6 @@
     </div>
   </div>
 
-  <div class="panel mb-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-      <div>
-        <div class="section-title mb-1">Top 10 Intraday Candidates · 9:20 IST</div>
-        <div class="muted mb-2">NIFTY 50 stocks ranked by traded volume (55%) and day range (45%). Watchlist only; not a trade recommendation.</div>
-      </div>
-      <span class="muted" id="candidateCapturedAt"></span>
-    </div>
-    <div class="table-responsive">
-      <table class="table table-dark sig-table">
-        <thead><tr><th>#</th><th>Symbol</th><th>Price</th><th>Change</th><th>Volume</th><th>Day range</th><th>Activity score</th><th>Bias</th></tr></thead>
-        <tbody id="intradayCandidates"><tr><td colspan="8" class="muted text-center py-3">Available after 9:20 IST when live quotes are ready</td></tr></tbody>
-      </table>
-    </div>
-  </div>
-
 </div>
 
 <script>
@@ -277,32 +261,6 @@ function renderBreadth(b) {
     `A/D ratio ${b.declines ? (b.advances / b.declines).toFixed(2) : (b.advances ? '∞' : '—')} · ${b.total} stocks`;
 }
 
-function renderIntradayCandidates(snapshot) {
-  const body = document.getElementById('intradayCandidates');
-  const capturedAt = document.getElementById('candidateCapturedAt');
-  if (!snapshot.intraday_candidates_ready) {
-    body.innerHTML = '<tr><td colspan="8" class="muted text-center py-3">Available after 9:20 IST when live quotes are ready</td></tr>';
-    capturedAt.textContent = '';
-    return;
-  }
-
-  capturedAt.textContent = snapshot.intraday_candidates_at
-    ? `Captured ${new Date(snapshot.intraday_candidates_at).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'})} IST`
-    : '';
-  const candidates = snapshot.intraday_candidates || [];
-  body.innerHTML = candidates.length ? candidates.map((candidate, index) => `
-    <tr data-symbol="${esc(candidate.symbol)}" data-name="${esc(candidate.name)}" style="cursor:pointer">
-      <td>${index + 1}</td>
-      <td class="fw-semibold">${esc(candidate.name)}</td>
-      <td>${num(candidate.ltp)}</td>
-      <td class="${dir(candidate.change_pct)}">${pct(candidate.change_pct)}</td>
-      <td>${Number(candidate.volume).toLocaleString('en-IN', {maximumFractionDigits: 0})}</td>
-      <td>${Number(candidate.range_pct).toFixed(2)}%</td>
-      <td>${Number(candidate.score).toFixed(1)}</td>
-      <td class="${dir(candidate.change_pct)}">${candidate.change_pct > 0 ? 'UP' : candidate.change_pct < 0 ? 'DOWN' : 'FLAT'}</td>
-    </tr>`).join('') : '<tr><td colspan="8" class="muted text-center py-3">No liquid NIFTY 50 candidates were available at capture time</td></tr>';
-}
-
 function renderStatus(s) {
   const pill = document.getElementById('mktStatus');
   const hasData = !!(s.indices && s.indices.length);
@@ -328,7 +286,6 @@ async function loadSnapshot() {
     [...s.indices, ...(s.sectors || []), ...(s.stocks || [])].forEach(q => quotes[q.symbol] = q);
     renderIndices(s.indices);
     renderBreadth(s.breadth || {advances: 0, declines: 0, unchanged: 0, total: 0});
-    renderIntradayCandidates(s);
     document.getElementById('gainers').innerHTML = (s.gainers || []).map(moverRow).join('') || '<div class="muted">No gainers</div>';
     document.getElementById('losers').innerHTML = (s.losers || []).map(moverRow).join('') || '<div class="muted">No losers</div>';
     tickChart();

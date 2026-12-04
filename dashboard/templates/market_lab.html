@@ -57,7 +57,10 @@
 <main class="wrap">
   <div class="heading">
     <div><h1>Market Lab</h1><div class="source">Smart Money · Sector Map · Charts · Company Notes · Swing Lab</div></div>
-    <div id="liveStatus" class="status">Connecting to Fyers…</div>
+    <div class="controls">
+      <div id="liveStatus" class="status">Connecting to Fyers…</div>
+      {% if show_upstream_link %}<a class="btn" href="/market-lab-upstream" target="_blank" rel="noopener">Open upstream app ↗</a>{% endif %}
+    </div>
   </div>
   <nav class="tabs" role="tablist" aria-label="Market Lab screens">
     <button class="btn active" data-tab="smart" role="tab" aria-selected="true">Smart Money</button>
@@ -179,8 +182,17 @@ async function loadLive(force=false) {
     const r = await fetch('/api/market-lab/live' + (force ? '?refresh=1' : ''), {cache:'no-store'});
     const body = await r.json(); live = body;
     if (!r.ok || body.status === 'error') throw new Error(body.message || body.error || `HTTP ${r.status}`);
+    if (body.status === 'loading') {
+      showStatus(body.message || 'Loading F&O quotes…');
+      $('liveSource').textContent = 'Fyers live quotes · NSE Securities in F&O';
+      $('universeCount').textContent = 'Loading quotes…';
+      $('indexCards').replaceChildren();
+      $('stockRows').innerHTML = '<tr><td colspan="4" class="muted">Loading F&amp;O quotes…</td></tr>';
+      return;
+    }
     const kind = body.status === 'stale' ? 'stale' : '';
-    showStatus(`${body.status === 'stale' ? 'STALE · ' : ''}${body.market_open ? 'LIVE' : 'Market closed'} · Updated ${body.updated ? new Date(body.updated).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})+' IST' : '—'}`, kind);
+    const statusText = body.status === 'stale' ? `STALE · ${body.message || 'Showing last successful data.'}` : `${body.market_open ? 'LIVE' : 'Market closed'}`;
+    showStatus(`${statusText} · Updated ${body.updated ? new Date(body.updated).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})+' IST' : '—'}`, kind);
     $('liveSource').textContent = `${body.source || 'Fyers'} · universe: ${body.universe_source || 'NSE F&O'} · updated ${body.updated || '—'}`;
     $('universeCount').textContent = `${body.quoted_count || 0} / ${body.universe_count || 0} quoted`;
     renderIndices(body.indices); renderStocks();
@@ -305,7 +317,7 @@ async function loadRadar() {
 $('runRadar').addEventListener('click',loadRadar);
 
 loadLive();
-setInterval(()=>{if(!document.hidden)loadLive();},60000);
+setInterval(()=>{if(!document.hidden)loadLive();},15000);
 </script>
 </body>
 </html>

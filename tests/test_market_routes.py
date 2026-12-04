@@ -48,9 +48,48 @@ class FakeChartData:
         return [[frm, to]]
 
 
+class FakeDataLab:
+    def __init__(self):
+        self.sync_started = False
+        self.pattern_scan_started = False
+
+    def status(self):
+        return {
+            "jugaad": {"available": True},
+            "eod2": {"ready": False, "symbols": 0},
+            "sync": {"state": "idle", "message": ""},
+            "pattern_scan": {"state": "idle", "message": "Ready"},
+        }
+
+    def jugaad_history(self, symbol, days):
+        if symbol == "ERROR":
+            raise ValueError("provider response could not be parsed")
+        return {"symbol": symbol, "days": days, "source": "Jugaad Data · NSE historical EOD", "rows": []}
+
+    def eod2_history(self, symbol, days):
+        return {"symbol": symbol, "days": days, "source": "EOD2 local daily dataset", "rows": []}
+
+    def eod2_breadth(self):
+        return {"status": "not_installed", "message": "EOD2 dataset missing"}
+
+    def start_eod2_sync(self):
+        self.sync_started = True
+        return {"state": "running", "message": "Downloading"}, True
+
+    def pattern_scan_status(self):
+        return {"state": "idle", "message": "Ready"}
+
+    def start_pattern_scan(self):
+        self.pattern_scan_started = True
+        return {"state": "running", "message": "Scanning"}, True
+
+
 class MarketRouteTests(unittest.TestCase):
     def setUp(self):
-        self.client = create_app(india_market=FakeIndia(), global_market=FakeGlobal()).test_client()
+        self.data_lab = FakeDataLab()
+        self.client = create_app(
+            india_market=FakeIndia(), global_market=FakeGlobal(), data_lab=self.data_lab
+        ).test_client()
 
     def test_pages_render(self):
         for path in ("/market", "/forex"):
@@ -68,6 +107,140 @@ class MarketRouteTests(unittest.TestCase):
         data = self.client.get("/api/market/india").get_json()
         self.assertEqual(data["status"], "auth_error")
 
+    def test_data_lab_pages_and_read_apis(self):
+        page = self.client.get("/data-lab")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Data Lab", page.data)
+        self.assertIn(b"Download EOD2 data", page.data)
+        self.assertIn(b"Chart-pattern candidates", page.data)
+
+        status = self.client.get("/api/data-lab/status")
+        self.assertEqual(status.status_code, 200)
+        self.assertTrue(status.get_json()["jugaad"]["available"])
+        self.assertEqual(self.client.get("/api/data-lab/eod2/breadth").get_json()["status"], "not_installed")
+        self.assertEqual(
+            self.client.get("/api/data-lab/pattern-scan").get_json()["state"],
+            "idle",
+        )
+
+        history = self.client.get("/api/data-lab/history?symbol=tcs&days=30&source=jugaad")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.get_json()["symbol"], "TCS")
+        eod2 = self.client.get("/api/data-lab/history?symbol=INFY&days=90&source=eod2")
+        self.assertEqual(eod2.status_code, 200)
+        self.assertEqual(eod2.get_json()["source"], "EOD2 local daily dataset")
+        provider_error = self.client.get("/api/data-lab/history?symbol=ERROR&days=90")
+        self.assertEqual(provider_error.status_code, 502)
+
+    def test_data_lab_validates_history_and_guards_dataset_download(self):
+        for query in (
+            "?symbol=../TCS",
+            "?symbol=TCS&days=0",
+            "?symbol=TCS&days=366",
+            "?symbol=TCS&days=nope",
+            "?symbol=TCS&source=unknown",
+        ):
+            self.assertEqual(self.client.get("/api/data-lab/history" + query).status_code, 400, query)
+
+        remote = self.client.post(
+            "/api/data-lab/eod2/sync", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
+        )
+        self.assertEqual(remote.status_code, 403)
+        self.assertFalse(self.data_lab.sync_started)
+
+        started = self.client.post("/api/data-lab/eod2/sync")
+        self.assertEqual(started.status_code, 202)
+        self.assertTrue(self.data_lab.sync_started)
+
+        remote_scan = self.client.post(
+            "/api/data-lab/pattern-scan", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
+        )
+        self.assertEqual(remote_scan.status_code, 403)
+        self.assertFalse(self.data_lab.pattern_scan_started)
+        scan = self.client.post("/api/data-lab/pattern-scan")
+        self.assertEqual(scan.status_code, 202)
+        self.assertTrue(self.data_lab.pattern_scan_started)
+
+    def test_upstream_market_lab_alias_redirects_to_in_process_dashboard(self):
+        response = self.client.get("/market-lab-upstream")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/market-lab")
+        remote = self.client.get(
+            "/market-lab", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
+        )
+        self.assertEqual(remote.status_code, 403)
+
+    def test_market_lab_serves_vendored_pages_and_namespaces_api_calls(self):
+        page = self.client.get("/market-lab")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn('<base href="/market-lab/">', html)
+        self.assertIn("/market-lab/smart.html", html)
+        smart = self.client.get("/market-lab/smart.html").get_data(as_text=True)
+        self.assertIn("Smart Money", smart)
+        self.assertIn("/api/market-lab/upstream/sm/live", smart)
+        sector = self.client.get("/market-lab/sector.html").get_data(as_text=True)
+        self.assertIn("/api/market-lab/upstream/status", sector)
+        self.assertEqual(self.client.get("/market-lab/sector.html").status_code, 200)
+        self.assertEqual(self.client.get("/market-lab/lab.html").status_code, 200)
+        self.assertEqual(self.client.get("/market-lab/not-a-page").status_code, 404)
+
+        source = type("FakeMarketLab", (), {
+            "dispatch_api": lambda self, path, params: {
+                "path": path,
+                "params": params,
+                "ready": True,
+            },
+        })()
+        with patch("dashboard.app.start_market_lab_source", return_value=source), patch(
+            "dashboard.app.market_lab_startup_error", return_value=None
+        ):
+            status = self.client.get("/api/market-lab/upstream/status?scope=local")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.get_json(), {
+            "path": "/api/status",
+            "params": {"scope": "local"},
+            "ready": True,
+        })
+
+        remote = self.client.get(
+            "/api/market-lab/upstream/status", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
+        )
+        self.assertEqual(remote.status_code, 403)
+
+    def test_native_company_notes_use_vendored_research(self):
+        source = type("FakeMarketLab", (), {
+            "dispatch_api": lambda self, path, params: {
+                "sym": "TCS",
+                "name": "Tata Consultancy Services",
+                "built": 1760000000,
+                "summary": ["IT services company"],
+                "results": [{"date": "2026-03-31", "income": 10}],
+                "grade": "Good",
+                "total": 70,
+                "scores": {"Growth": 7},
+                "peers": [{"symbol": "INFY"}],
+                "economy": [{"name": "INR"}],
+                "swot": {"Strengths": ["Profitable"], "Weaknesses": ["Slow growth"],
+                         "Threats": ["Currency risk"]},
+                "sources": ["NSE filings"],
+            },
+        })()
+
+        invalid = self.client.get("/api/market-lab/research?symbol=../TCS")
+        self.assertEqual(invalid.status_code, 400)
+        with patch("dashboard.app.start_market_lab_source", return_value=source), patch(
+            "dashboard.app.market_lab_startup_error", return_value=None
+        ):
+            response = self.client.get("/api/market-lab/research?symbol=tcs&fresh=1")
+        self.assertEqual(response.status_code, 200)
+        report = response.get_json()
+        self.assertEqual(report["company"], "Tata Consultancy Services")
+        self.assertEqual(report["quarters"][0]["income"], 10)
+        self.assertEqual(report["valuation"]["grade"], "Good")
+        self.assertEqual(report["strengths"], ["Profitable"])
+        self.assertEqual(report["risks"], ["Slow growth", "Currency risk"])
+
     def test_chart_endpoint(self):
         ok = self.client.get("/api/market/india/chart?symbol=NSE:NIFTY50-INDEX&resolution=5")
         self.assertEqual(ok.status_code, 200)
@@ -82,10 +255,26 @@ class MarketRouteTests(unittest.TestCase):
         from unittest import mock
         import market.intraday_picker as ip
 
-        self.assertEqual(self.client.get("/picks").status_code, 200)
-        with mock.patch.object(ip.IntradayPicker, "snapshot", lambda self: {"status": "ok", "longs": [], "shorts": []}):
+        picks = self.client.get("/picks")
+        self.assertEqual(picks.status_code, 200)
+        self.assertIn(b"Top 10 Intraday Candidates", picks.data)
+        self.assertIn(b"Long setups \xc2\xb7 score \xe2\x89\xa580", picks.data)
+        market = self.client.get("/market").get_data(as_text=True)
+        self.assertNotIn("Top 10 Intraday Candidates", market)
+        snapshot = {
+            "status": "ok",
+            "longs": [{"symbol": "LONG79", "score": 79, "signal": "BUY"},
+                      {"symbol": "LONG80", "score": 80, "signal": "BUY"}],
+            "shorts": [{"symbol": "SHORT79", "score": 79, "signal": "SELL"},
+                       {"symbol": "SHORT80", "score": 80, "signal": "WATCH"}],
+            "signals": 2,
+        }
+        with mock.patch.object(ip.IntradayPicker, "snapshot", lambda self: snapshot):
             data = self.client.get("/api/market/picks").get_json()   # deadlocked before: nested service lock
         self.assertEqual(data["status"], "ok")
+        self.assertEqual([pick["symbol"] for pick in data["longs"]], ["LONG80"])
+        self.assertEqual([pick["symbol"] for pick in data["shorts"]], ["SHORT80"])
+        self.assertEqual(data["signals"], 1)
 
 
 class ChartRouteTests(unittest.TestCase):
