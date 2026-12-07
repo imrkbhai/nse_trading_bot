@@ -96,6 +96,9 @@ class MarketRouteTests(unittest.TestCase):
             resp = self.client.get(path)
             self.assertEqual(resp.status_code, 200, path)
         self.assertIn(b"India Market Live", self.client.get("/market").data)
+        market_page = self.client.get("/market").data
+        self.assertIn(b"Market quotes: NSE website primary; Fyers fallback", market_page)
+        self.assertIn(b"daily NSE/Jugaad history is available in", market_page)
         forex_page = self.client.get("/forex").data
         self.assertIn(b"XAUUSD", forex_page)
         self.assertNotIn(b"tvChart", forex_page)                  # chart section removed

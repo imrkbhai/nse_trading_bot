@@ -14,20 +14,17 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from market.nse_india import (
+    NSE_FII_DII_REPORT_URL,
+    fetch_fii_dii_records,
+    fetch_nifty_index_gap,
+)
 from strategies import regime as regime_mod
 from strategies.pine_port import to_ist_naive
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 
-NSE_BASE = "https://www.nseindia.com"
-NSE_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                  "Chrome/124.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Referer": f"{NSE_BASE}/reports/fii-dii",
-}
 NIFTY_SPOT = "NSE:NIFTY50-INDEX"
 
 
@@ -40,12 +37,7 @@ def _num(v) -> Optional[float]:
 
 def fetch_fii_dii(session: Optional[requests.Session] = None, timeout: float = 10.0) -> List[dict]:
     """Provisional FII/FPI and DII cash-market activity (₹ crore) from NSE."""
-    s = session or requests.Session()
-    s.headers.update(NSE_HEADERS)
-    s.get(NSE_BASE, timeout=timeout)  # cookies required by NSE's API
-    r = s.get(f"{NSE_BASE}/api/fiidiiTradeReact", timeout=timeout)
-    r.raise_for_status()
-    return parse_fii_dii(r.json())
+    return parse_fii_dii(fetch_fii_dii_records(session=session, timeout=timeout))
 
 
 def parse_fii_dii(data) -> List[dict]:
@@ -154,10 +146,12 @@ def bias(ctx: dict) -> dict:
 class MarketContextService:
     def __init__(self, chain_service: Callable[[], object], client: Callable[[], object],
                  fii_fetch: Callable[[], List[dict]] = fetch_fii_dii, ttl: float = 60.0, fii_ttl: float = 1800.0,
-                 regime_cfg: Optional[dict] = None, openbb_provider: Optional[object] = None):
+                 regime_cfg: Optional[dict] = None, openbb_provider: Optional[object] = None,
+                 gap_fetch: Callable[[], dict] = fetch_nifty_index_gap):
         self._chain = chain_service
         self._client = client
         self._fii_fetch = fii_fetch
+        self._gap_fetch = gap_fetch
         self._openbb = openbb_provider
         self.ttl, self.fii_ttl = ttl, fii_ttl
         self.regime_cfg = regime_cfg or {}
@@ -169,7 +163,11 @@ class MarketContextService:
         with self._lock:
             if self._cache and time.monotonic() - self._cache[0] < self.ttl:
                 return self._cache[1]
-            ctx: dict = {"updated": datetime.now(IST).isoformat(timespec="seconds"), "errors": {}}
+            ctx: dict = {
+                "updated": datetime.now(IST).isoformat(timespec="seconds"),
+                "errors": {},
+                "fii_dii_source_url": NSE_FII_DII_REPORT_URL,
+            }
             try:
                 ctx["options"] = options_block(self._chain().chain("", 10))
             except Exception as exc:
@@ -179,6 +177,10 @@ class MarketContextService:
                 ctx["nifty"] = self._nifty((ctx.get("options") or {}).get("vix"))
             except Exception as exc:
                 ctx["errors"]["nifty"] = str(exc)
+            try:
+                ctx.setdefault("nifty", {}).update(self._gap_fetch())
+            except Exception as exc:
+                ctx["errors"]["nifty_gap"] = str(exc)
             if self._openbb is not None:
                 try:
                     ctx["openbb"] = self._openbb.market_context()
@@ -188,19 +190,37 @@ class MarketContextService:
             self._cache = (time.monotonic(), ctx)
             return ctx
 
+    def fii_dii_report(self) -> dict:
+        with self._lock:
+            ctx: dict = {"errors": {}}
+            records = self._fii_dii(ctx)
+            return {
+                "provider": "NSE",
+                "source_url": NSE_FII_DII_REPORT_URL,
+                "records": records,
+                "error": ctx["errors"].get("fii_dii"),
+            }
+
     def _fii_dii(self, ctx: dict) -> List[dict]:
         if self._fii and time.monotonic() - self._fii[0] < (self.fii_ttl if self._fii[1] else 300):
             data = self._fii[1]
+            error = self._fii[2]
+            if error:
+                ctx["errors"]["fii_dii"] = error
         else:
+            error = None
             try:
                 data = self._fii_fetch()
             except Exception as exc:
                 logger.info("FII/DII fetch failed: %s", exc)
                 data = []
-                ctx["errors"]["fii_dii"] = f"NSE unavailable ({type(exc).__name__})"
-            self._fii = (time.monotonic(), data)
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                detail = f"HTTP {status_code}" if status_code is not None else type(exc).__name__
+                error = f"NSE unavailable ({detail})"
         if not data and "fii_dii" not in ctx["errors"]:
-            ctx["errors"]["fii_dii"] = "NSE returned no data"
+            error = error or "NSE returned no data"
+            ctx["errors"]["fii_dii"] = error
+        self._fii = (time.monotonic(), data, error)
         return data
 
     def _nifty(self, vix: Optional[float]) -> dict:
@@ -219,7 +239,4 @@ class MarketContextService:
             out["prev"] = {"date": str(prev_day), "high": float(prev["high"].max()), "low": float(prev["low"].min()),
                            "close": float(prev["close"].iloc[-1])}
             out["pivots"] = cpr(out["prev"]["high"], out["prev"]["low"], out["prev"]["close"])
-            today = df[df.index.date == today_ist]
-            if not today.empty:
-                out["gap_pts"] = round(float(today["open"].iloc[0]) - out["prev"]["close"], 2)
         return out

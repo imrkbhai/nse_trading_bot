@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Research · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { max-width:1200px; margin:auto; padding:22px; }
+  h1 { font-size:1.45rem; margin:0; } h2 { font-size:1rem; margin:0 0 10px; }
+  .muted { color:var(--muted); font-size:.84rem; }
+  .heading,.row,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+  .heading,.row { justify-content:space-between; }
+  .heading { margin-bottom:18px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin:12px 0; }
+  .control { background:#0d1117; border:1px solid var(--border); border-radius:6px; color:var(--text); padding:9px 10px; }
+  .control:focus { outline:1px solid var(--blue); }
+  .control:disabled { opacity:.65; }
+  textarea.control { width:100%; min-height:130px; resize:vertical; }
+  select.control { min-width:230px; }
+  .button { background:#1f6feb22; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:8px 12px; cursor:pointer; }
+  .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:wait; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:9px 11px; }
+  .status.ready { color:#7ee787; border-color:#3fb95066; } .status.error { color:#ffb4ad; border-color:#f8514966; }
+  .status.pending { color:#eac55f; border-color:#d2992266; }
+  .notice { border-left:3px solid var(--amber); padding:9px 11px; background:#d2992212; }
+  .answer { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel2); border:1px solid var(--border);
+            border-radius:8px; padding:14px; max-height:65vh; overflow:auto; font:13px/1.6 ui-monospace,Consolas,monospace; }
+  .sources { padding-left:22px; } .sources li { margin:5px 0; overflow-wrap:anywhere; }
+  code { color:#79c0ff; }
+  @media(max-width:650px) { main { padding:12px; } select.control { width:100%; } .heading .actions { width:100%; } }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div class="heading">
+    <div>
+      <h1><i class="bi bi-stars me-2" style="color:var(--blue)"></i>AI Research</h1>
+      <div class="muted">Sourced company, earnings, market, macro, quant, valuation, portfolio, and risk analysis.</div>
+    </div>
+    <div class="status {{ 'ready' if research_status.available else 'error' }}" id="engineStatus" role="status">
+      {{ research_status.message }}
+    </div>
+  </div>
+
+  <div class="notice muted">
+    TradingAgents is a read-only research assistant; it does not place orders or create trading signals.
+    Your question and any holdings you include may be sent to the configured model and data providers. Do not enter
+    credentials, account identifiers, or information you do not want those providers to receive.
+  </div>
+
+  <section class="panel">
+    <form id="researchForm">
+      <div class="row">
+        <div><h2>Start a research run</h2><div class="muted">The specialist agents and skills are selected for the request.</div></div>
+        <label class="muted" for="analysisType">Research focus</label>
+        <select class="control" id="analysisType" name="analysis_type">
+          <option value="full">Full research team</option>
+          <option value="company">Company research</option>
+          <option value="earnings">Earnings review / preview</option>
+          <option value="valuation">Valuation and scenarios</option>
+          <option value="market">Market and macro</option>
+          <option value="quant">Quantitative and technical</option>
+          <option value="portfolio">Portfolio and risk</option>
+          <option value="thesis">Challenge an investment thesis</option>
+        </select>
+      </div>
+      <label class="muted d-block mt-3 mb-2" for="question">Question or analysis brief</label>
+      <textarea class="control" id="question" name="question" maxlength="3000" required
+        placeholder="Example: Analyze RELIANCE.NS's latest results, valuation, major risks, and the evidence that could invalidate a bullish thesis. Cite sources and note any data gaps."></textarea>
+      <div class="row mt-2">
+        <span class="muted" id="questionCount">0 / 3000</span>
+        <button class="button" type="submit" id="runButton" {{ 'disabled' if not research_status.available else '' }}>
+          <i class="bi bi-play-fill"></i> Run research
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <div class="status" id="runStatus" role="status" aria-live="polite">Ready when you are.</div>
+  <section class="panel" id="resultPanel" hidden>
+    <div class="row mb-2"><h2>Research answer</h2><span class="muted" id="runMeta"></span></div>
+    <div class="notice muted mb-3" id="partialNotice" hidden></div>
+    <pre class="answer" id="answer"></pre>
+    <div class="mt-3" id="sourcesPanel" hidden>
+      <h2>Sources returned by TradingAgents</h2>
+      <ol class="sources" id="sources"></ol>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>First-time setup</h2>
+    <ol class="muted mb-2">
+      <li>Build the bundled CLI once from the project root: <code>Set-Location .\third_party\tradingagents; npm ci; npm run build</code>.</li>
+      <li>Set your model and provider credentials privately in <code>.env</code>, or configure the CLI in a terminal.</li>
+      <li>Use a Tauric API key for its filings, statements, and news data. Other model providers can be configured too; data-source access may still require Tauric.</li>
+    </ol>
+    <div class="muted">This page keeps run results in memory only. TradingAgents maintains its own local sessions and follows its configured sync setting.</div>
+  </section>
+</main>
+<script>
+(function () {
+  const form = document.getElementById('researchForm');
+  const question = document.getElementById('question');
+  const questionCount = document.getElementById('questionCount');
+  const runButton = document.getElementById('runButton');
+  const runStatus = document.getElementById('runStatus');
+  const resultPanel = document.getElementById('resultPanel');
+  const answer = document.getElementById('answer');
+  const sourcesPanel = document.getElementById('sourcesPanel');
+  const sources = document.getElementById('sources');
+  const partialNotice = document.getElementById('partialNotice');
+  let running = false;
+
+  function setStatus(message, kind) {
+    runStatus.textContent = message;
+    runStatus.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function showResult(run) {
+    answer.textContent = run.answer || '';
+    document.getElementById('runMeta').textContent =
+      `${run.analysis_type || 'Research'} · ${run.completed_at || ''}`;
+    partialNotice.hidden = !run.notice;
+    partialNotice.textContent = run.notice || '';
+    sources.replaceChildren();
+    const items = Array.isArray(run.sources) ? run.sources : [];
+    for (const source of items) {
+      const item = document.createElement('li');
+      item.textContent = typeof source === 'string' ? source : JSON.stringify(source);
+      sources.appendChild(item);
+    }
+    sourcesPanel.hidden = items.length === 0;
+    resultPanel.hidden = false;
+  }
+
+  async function pollRun(runId) {
+    const response = await fetch('/api/tradingagents/runs/' + encodeURIComponent(runId), {cache:'no-store'});
+    const run = await response.json();
+    if (!response.ok) throw new Error(run.error || `HTTP ${response.status}`);
+    if (run.status === 'queued' || run.status === 'running') {
+      setStatus(run.status === 'queued' ? 'Research queued…' : 'Researching with TradingAgents…', 'pending');
+      window.setTimeout(() => pollRun(runId).catch(error => {
+        running = false;
+        runButton.disabled = false;
+        setStatus(error.message, 'error');
+      }), 1500);
+      return;
+    }
+    running = false;
+    runButton.disabled = false;
+    if (run.status === 'completed') {
+      showResult(run);
+      setStatus('Research complete.', 'ready');
+    } else {
+      setStatus(run.error || 'Research failed.', 'error');
+    }
+  }
+
+  question.addEventListener('input', () => {
+    questionCount.textContent = `${question.value.length} / 3000`;
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (running) return;
+    running = true;
+    runButton.disabled = true;
+    resultPanel.hidden = true;
+    setStatus('Submitting research request…', 'pending');
+    try {
+      const response = await fetch('/api/tradingagents/run', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          analysis_type:document.getElementById('analysisType').value,
+          question:question.value
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      await pollRun(data.id);
+    } catch (error) {
+      running = false;
+      runButton.disabled = false;
+      setStatus(error.message, 'error');
+    }
+  });
+})();
+</script>
+</body>
+</html>

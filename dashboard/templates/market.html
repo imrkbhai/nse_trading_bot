@@ -71,7 +71,7 @@
       <span class="status-pill closed" id="mktStatus"><span class="live-dot"></span>NSE —</span>
       <span class="muted" id="updated">Connecting…</span>
     </div>
-    <span class="muted">Data: Fyers · Refresh every {{ (refresh_ms|default(5000)) // 1000 }}s while market is open</span>
+    <span class="muted" id="dataSource">Market quotes: NSE website primary; Fyers fallback · intraday candles: Fyers · refresh {{ (refresh_ms|default(30000)) // 1000 }}s</span>
   </div>
 
   <div id="alertBox" class="alert d-none py-2 small" role="alert"></div>
@@ -97,7 +97,7 @@
           </div>
         </div>
         <div id="chart"></div>
-        <div class="muted mt-1" id="chartNote">Latest session · times in IST · click any index or stock to chart it</div>
+        <div class="muted mt-1" id="chartNote">Intraday candles: Fyers · daily NSE/Jugaad history is available in <a href="/data-lab">Data Lab</a>.</div>
       </div>
     </div>
     <div class="col-xl-4">
@@ -264,8 +264,10 @@ function renderBreadth(b) {
 function renderStatus(s) {
   const pill = document.getElementById('mktStatus');
   const hasData = !!(s.indices && s.indices.length);
-  pill.className = 'status-pill ' + (s.market_open && s.status === 'ok' ? 'open' : 'closed');
+  pill.className = 'status-pill ' + (s.market_open && ['ok', 'fallback'].includes(s.status) ? 'open' : 'closed');
   pill.innerHTML = `<span class="live-dot"></span>NSE ${s.market_open ? 'OPEN' : 'CLOSED'}`;
+  document.getElementById('dataSource').textContent =
+    `Market quotes: ${s.source || 'NSE website primary'}${s.status === 'fallback' ? ' (NSE unavailable)' : ''} · intraday candles: Fyers · refresh ${REFRESH_MS / 1000}s`;
   document.getElementById('updated').textContent = s.updated
     ? `Updated ${new Date(s.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})} IST` +
       (s.market_open ? '' : ' · showing last traded prices')

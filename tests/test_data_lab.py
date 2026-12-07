@@ -56,6 +56,14 @@ class DataLabServiceTests(unittest.TestCase):
         self.assertEqual(self.service.eod2_breadth()["status"], "not_installed")
         self.assertFalse((self.root / "eod2_data").exists())
 
+    def test_nse_equity_quote_is_cached_by_symbol(self):
+        quote = {"symbol": "TCS", "last_price": 123.45, "source": "NSE equity quote"}
+        with patch("market.data_lab.fetch_equity_snapshot", return_value=quote) as fetch:
+            self.assertEqual(self.service.nse_equity_quote("tcs"), quote)
+            self.assertEqual(self.service.nse_equity_quote("TCS"), quote)
+
+        fetch.assert_called_once_with("TCS")
+
     def test_reads_eod2_breadth_and_symbol_history(self):
         self._install_fixture_dataset()
         status = self.service.status()

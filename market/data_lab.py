@@ -23,6 +23,7 @@ import pandas as pd
 import requests
 
 from market.chart_patterns import find_chart_patterns
+from market.nse_india import fetch_equity_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,9 @@ class DataLabService:
         self.eod2_dir = self.data_dir / "eod2_data"
         self.eod2_url = eod2_url
         self._history_cache: OrderedDict[tuple[str, int, str], tuple[float, dict[str, Any]]] = OrderedDict()
+        self._quote_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self._history_lock = threading.Lock()
+        self._quote_lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._sync_status: dict[str, Any] = {"state": "idle", "message": ""}
         self._pattern_scan_lock = threading.Lock()
@@ -209,6 +212,23 @@ class DataLabService:
             self._history_cache.move_to_end(cache_key)
             while len(self._history_cache) > 64:
                 self._history_cache.popitem(last=False)
+        return result
+
+    def nse_equity_quote(self, symbol: str) -> dict[str, Any]:
+        symbol, _ = self._validate_query(symbol, 1)
+        now = time.monotonic()
+        with self._quote_lock:
+            cached = self._quote_cache.get(symbol)
+            if cached and now - cached[0] < 30:
+                self._quote_cache.move_to_end(symbol)
+                return cached[1]
+
+        result = fetch_equity_snapshot(symbol)
+        with self._quote_lock:
+            self._quote_cache[symbol] = (time.monotonic(), result)
+            self._quote_cache.move_to_end(symbol)
+            while len(self._quote_cache) > 64:
+                self._quote_cache.popitem(last=False)
         return result
 
     def _dataset_metadata(self) -> dict[str, Any] | None:

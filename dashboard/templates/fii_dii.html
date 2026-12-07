@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FII/DII Report · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { max-width:1200px; margin:auto; padding:22px; }
+  h1 { font-size:1.45rem; margin:0; }
+  .muted { color:var(--muted); font-size:.84rem; }
+  .heading,.actions,.panel-head { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+  .heading,.panel-head { justify-content:space-between; }
+  .heading { margin-bottom:18px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin:12px 0; }
+  .button { background:#1f6feb22; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:7px 11px; cursor:pointer; }
+  .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:wait; }
+  .button-link { color:var(--blue); text-decoration:none; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:8px 10px; margin:12px 0; }
+  .status.error { color:#ffb4ad; border-color:#f8514966; } .status.ready { color:#7ee787; border-color:#3fb95066; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; }
+  .metric { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; }
+  .metric-label { color:var(--muted); font-size:.76rem; text-transform:uppercase; }
+  .metric-value { font-size:1.2rem; font-weight:700; margin-top:5px; font-variant-numeric:tabular-nums; }
+  .up { color:var(--green); } .down { color:var(--red); }
+  .table-wrap { overflow:auto; max-height:560px; border:1px solid var(--border); border-radius:7px; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th,td { border-bottom:1px solid #252b33; padding:9px 11px; text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-transform:uppercase; font-size:.7rem; }
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2) { text-align:left; }
+  .source-note { border-left:3px solid var(--blue); padding:8px 11px; background:#1f6feb12; }
+  @media(max-width:650px) { main { padding:12px; } .actions { width:100%; } }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div class="heading">
+    <div>
+      <h1><i class="bi bi-bar-chart-line me-2" style="color:var(--blue)"></i>FII/FPI &amp; DII report</h1>
+      <div class="muted">NSE provisional cash-market activity, with buy, sell and net values in ₹ crore.</div>
+    </div>
+    <div class="actions">
+      <button class="button" type="button" id="reloadReport"><i class="bi bi-arrow-clockwise"></i> Reload</button>
+      <button class="button" type="button" id="downloadReport" disabled><i class="bi bi-download"></i> Download CSV</button>
+    </div>
+  </div>
+
+  <div class="source-note muted">
+    Source: <a class="button-link" href="https://www.nseindia.in/all-reports" target="_blank" rel="noopener noreferrer">NSE All Reports ↗</a>.
+    This read-only view uses NSE's FII/FPI &amp; DII trading-activity feed. Data is cached for up to 30 minutes to limit requests.
+  </div>
+  <div class="status" id="reportStatus" role="status" aria-live="polite">Loading NSE report data…</div>
+
+  <section class="grid" aria-label="Latest net activity">
+    <div class="metric"><div class="metric-label">FII/FPI net (₹ crore)</div><div class="metric-value" id="fiiNet">—</div></div>
+    <div class="metric"><div class="metric-label">DII net (₹ crore)</div><div class="metric-value" id="diiNet">—</div></div>
+    <div class="metric"><div class="metric-label">Latest report date</div><div class="metric-value" id="reportDate">—</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div><strong>Report data</strong><div class="muted">Each row is an NSE investor category for the reported date.</div></div>
+      <span class="muted" id="recordCount">0 rows</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Category</th><th>Buy (₹ crore)</th><th>Sell (₹ crore)</th><th>Net (₹ crore)</th></tr></thead>
+        <tbody id="reportRows"><tr><td colspan="5" class="muted" style="text-align:left">Waiting for NSE data…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <p class="muted">NSE publication times and availability vary. Figures are provisional market data for research context, not investment advice.</p>
+</main>
+<script>
+(function () {
+  const rowsEl = document.getElementById('reportRows');
+  const statusEl = document.getElementById('reportStatus');
+  const reloadButton = document.getElementById('reloadReport');
+  const downloadButton = document.getElementById('downloadReport');
+  let records = [];
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
+  const num = value => {
+    if (value == null || !Number.isFinite(Number(value))) return '—';
+    return Number(value).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+  };
+  const signed = value => {
+    if (value == null || !Number.isFinite(Number(value))) return '<span>—</span>';
+    const number = Number(value);
+    const cls = number > 0 ? 'up' : number < 0 ? 'down' : '';
+    return `<span class="${cls}">${number > 0 ? '+' : ''}${num(number)}</span>`;
+  };
+
+  function showRecords(data) {
+    records = Array.isArray(data.records) ? data.records : [];
+    const fii = records.find(row => row.category === 'FII');
+    const dii = records.find(row => row.category === 'DII');
+    document.getElementById('fiiNet').innerHTML = fii ? signed(fii.net) : '—';
+    document.getElementById('diiNet').innerHTML = dii ? signed(dii.net) : '—';
+    const dates = records.map(row => row.date).filter(Boolean).sort();
+    document.getElementById('reportDate').textContent = dates.length ? dates[dates.length - 1] : '—';
+    document.getElementById('recordCount').textContent = `${records.length} ${records.length === 1 ? 'row' : 'rows'}`;
+    rowsEl.innerHTML = records.length ? records.map(row => `<tr>
+      <td>${esc(row.date || '—')}</td><td>${esc(row.category || '—')}</td>
+      <td>${num(row.buy)}</td><td>${num(row.sell)}</td><td>${signed(row.net)}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="muted" style="text-align:left">No report rows returned.</td></tr>';
+    downloadButton.disabled = records.length === 0;
+  }
+
+  async function loadReport() {
+    reloadButton.disabled = true;
+    statusEl.className = 'status';
+    statusEl.textContent = 'Loading NSE report data…';
+    try {
+      const response = await fetch('/api/market/fii-dii', {cache:'no-store'});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      showRecords(data);
+      if (data.error) {
+        statusEl.className = 'status error';
+        statusEl.textContent = data.error;
+      } else {
+        statusEl.className = 'status ready';
+        statusEl.textContent = `Source: ${data.provider || 'NSE'} · report rows loaded`;
+      }
+    } catch (error) {
+      records = [];
+      showRecords({records:[]});
+      statusEl.className = 'status error';
+      statusEl.textContent = `NSE report unavailable: ${error.message}`;
+    } finally {
+      reloadButton.disabled = false;
+    }
+  }
+
+  function downloadCsv() {
+    const escapeCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const header = ['Date', 'Category', 'Buy (INR crore)', 'Sell (INR crore)', 'Net (INR crore)'];
+    const lines = [header, ...records.map(row => [row.date, row.category, row.buy, row.sell, row.net])]
+      .map(row => row.map(escapeCsv).join(','));
+    const blob = new Blob([lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'nse-fii-dii-report.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  reloadButton.addEventListener('click', loadReport);
+  downloadButton.addEventListener('click', downloadCsv);
+  loadReport();
+})();
+</script>
+</body>
+</html>
