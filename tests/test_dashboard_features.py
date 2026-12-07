@@ -397,7 +397,7 @@ class DashboardRouteTests(unittest.TestCase):
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
             self.assertNotIn('href="/ai-lens"', html, path)
-            self.assertNotIn('href="/ai-research"', html, path)
+            self.assertIn('href="/ai-research"', html, path)
             self.assertNotIn('>Signals</span>', html, path)
             self.assertIn('class="gn-brand" href="/"', html, path)
             self.assertNotIn('href="/watchlist"', html, path)
@@ -408,7 +408,10 @@ class DashboardRouteTests(unittest.TestCase):
             self.assertNotIn('href="/wickline"', html, path)
             self.assertNotIn('href="/nes"', html, path)
         self.assertEqual(self.client.get("/ai-lens").status_code, 404)
-        self.assertEqual(self.client.get("/ai-research").status_code, 404)
+        ai_research = self.client.get("/ai-research")
+        self.assertEqual(ai_research.status_code, 200)
+        self.assertIn("Full research team", ai_research.get_data(as_text=True))
+        self.assertEqual(self.client.get("/api/tradingagents/status").status_code, 200)
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("Market health", home)
         chart = self.client.get("/pine-chart").get_data(as_text=True)
@@ -418,6 +421,12 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("AI Agent Lens", [item["name"] for item in manifest])
         invalid_research = self.client.post("/api/ai-research/run", json={"symbols": "BAD/SYM"})
         self.assertEqual(invalid_research.status_code, 400)
+        invalid_tradingagents = self.client.post(
+            "/api/tradingagents/run",
+            json={"analysis_type": "unknown", "question": "Analyze TCS"},
+        )
+        self.assertEqual(invalid_tradingagents.status_code, 400)
+        self.assertEqual(self.client.get("/api/tradingagents/runs/unknown", environ_base=REMOTE).status_code, 403)
         self.assertIn('plot(ta.vwap(hlc3), "VWAP"', chart)
         self.assertIn('plot(ta.ema(close, 20), "EMA 20"', chart)
         indicators = self.client.get("/api/pine/manifest").get_json()

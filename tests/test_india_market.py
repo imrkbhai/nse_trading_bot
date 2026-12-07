@@ -10,6 +10,7 @@ from market.india_market import (
     is_nse_session,
     load_nifty50_constituents,
     parse_market_open,
+    parse_nse_market_data,
     parse_quotes,
     rank_intraday_candidates,
 )
@@ -151,6 +152,39 @@ class ConstituentTests(unittest.TestCase):
         self.assertIn({"symbol": "NSE:RELIANCE-EQ", "name": "RELIANCE", "industry": ""}, result)
 
 
+class NseMarketParsingTests(unittest.TestCase):
+    def test_normalizes_nse_indices_and_nifty50_quotes(self):
+        payload = {
+            "indices": {"data": [
+                {"index": "NIFTY 50", "last": "25,000.00", "variation": "100", "percentChange": "0.4",
+                 "open": "24,950", "high": "25,020", "low": "24,900", "previousClose": "24,900"},
+                {"indexSymbol": "NIFTY BANK", "last": 55_000, "previousClose": 54_500},
+            ]},
+            "equities": {"data": [
+                {"symbol": f"SYM{i}", "companyName": f"Company {i}", "industry": "IT",
+                 "lastPrice": 100 + i, "change": 1, "pChange": 1, "open": 99,
+                 "dayHigh": 102, "dayLow": 98, "previousClose": 99, "totalTradedVolume": 1000}
+                for i in range(50)
+            ]},
+        }
+
+        quotes, constituents = parse_nse_market_data(payload)
+
+        self.assertEqual(quotes["NSE:NIFTY50-INDEX"]["ltp"], 25000)
+        self.assertEqual(quotes["NSE:NIFTY50-INDEX"]["prev_close"], 24900)
+        self.assertEqual(quotes["NSE:NIFTYBANK-INDEX"]["ltp"], 55000)
+        self.assertEqual(quotes["NSE:SYM0-EQ"]["volume"], 1000)
+        self.assertEqual(len(constituents), 50)
+        self.assertEqual(constituents[0]["industry"], "IT")
+
+    def test_rejects_incomplete_nse_constituent_snapshot(self):
+        with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            parse_nse_market_data({
+                "indices": {"data": [{"index": "NIFTY 50", "last": 25000}]},
+                "equities": {"data": [{"symbol": "TCS", "lastPrice": 3000}]},
+            })
+
+
 class ServiceTests(unittest.TestCase):
     def make(self, fake):
         return IndiaMarketService(SimpleNamespace(fyers=fake), constituents=STOCKS)
@@ -161,6 +195,42 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(svc.refresh())
         self.assertEqual(svc.snapshot()["status"], "ok")
         self.assertTrue(all(len(batch) <= 50 for batch in fake.quote_calls))
+
+    def test_nse_refresh_is_primary_and_avoids_fyers_when_successful(self):
+        payload = {
+            "indices": {"data": [{"index": "NIFTY 50", "last": 25000, "previousClose": 24900}]},
+            "equities": {"data": [
+                {"symbol": f"SYM{i}", "lastPrice": 100 + i, "previousClose": 99, "totalTradedVolume": 100}
+                for i in range(50)
+            ]},
+        }
+        fake = FakeFyers()
+        svc = IndiaMarketService(
+            SimpleNamespace(fyers=fake),
+            refresh_seconds=5,
+            nse_market_fetch=lambda: payload,
+        )
+
+        self.assertEqual(svc.refresh_seconds, 30)
+        self.assertTrue(svc.refresh())
+        self.assertEqual(svc.snapshot()["source"], "NSE website")
+        self.assertEqual(svc.snapshot()["status"], "ok")
+        self.assertEqual(svc.quotes()["NSE:NIFTY50-INDEX"]["ltp"], 25000)
+        self.assertEqual(fake.quote_calls, [])
+
+    def test_fyers_fallback_is_explicit_when_nse_website_fails(self):
+        fake = FakeFyers(quotes_resp={"s": "ok", "d": [quote("NSE:NIFTY50-INDEX", 25000.0, 0.4)]})
+        svc = IndiaMarketService(
+            SimpleNamespace(fyers=fake),
+            constituents=STOCKS,
+            nse_market_fetch=lambda: (_ for _ in ()).throw(RuntimeError("HTTP 503")),
+        )
+
+        self.assertTrue(svc.refresh())
+        snapshot = svc.snapshot()
+        self.assertEqual(snapshot["status"], "fallback")
+        self.assertEqual(snapshot["source"], "Fyers fallback")
+        self.assertIn("NSE website data unavailable (HTTP 503)", snapshot["message"])
 
     def test_intraday_candidates_freeze_at_first_valid_refresh_after_920(self):
         def stock_quote(symbol, price, change_pct, volume, high, low):

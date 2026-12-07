@@ -65,6 +65,7 @@ def _new_india_market():
     from data.fyers_client import FyersClient
     from market.heatmap import INDEX_SYMBOLS
     from market.india_market import IndiaMarketService
+    from market.nse_india import fetch_nse_live_market_data
 
     cfg = Config()
     # A token refreshed earlier in this process is only in os.environ, not in
@@ -74,6 +75,7 @@ def _new_india_market():
         FyersClient(cfg.FYERS_CLIENT_ID, token),
         refresh_seconds=cfg.MARKET_REFRESH_SECONDS,
         extra_symbols=INDEX_SYMBOLS,
+        nse_market_fetch=fetch_nse_live_market_data,
     )
     svc.start()
     return svc
@@ -249,11 +251,60 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     @app.route("/market")
     def market():
         from config import Config
-        return render_template("market.html", refresh_ms=int(Config().MARKET_REFRESH_SECONDS * 1000))
+        return render_template(
+            "market.html",
+            refresh_ms=int(max(Config().MARKET_REFRESH_SECONDS, 30) * 1000),
+        )
+
+    @app.route("/fii-dii")
+    def fii_dii_page():
+        return render_template("fii_dii.html")
+
+    @app.route("/api/market/fii-dii")
+    def api_market_fii_dii():
+        try:
+            return jsonify(_service("context", _new_context).fii_dii_report())
+        except Exception as exc:
+            logger.exception("NSE FII/DII report unavailable")
+            return jsonify({"error": f"NSE FII/DII report unavailable: {exc}"}), 502
 
     @app.route("/data-lab")
     def data_lab_page():
         return render_template("data_lab.html")
+
+    from dashboard.tradingagents import TradingAgentsBusy, TradingAgentsError, TradingAgentsRunner, \
+        TradingAgentsUnavailable
+
+    tradingagents_runner = TradingAgentsRunner(Path(__file__).resolve().parent.parent)
+    app.extensions["tradingagents_runner"] = tradingagents_runner
+
+    @app.route("/ai-research")
+    def ai_research_page():
+        return render_template("ai_research.html", research_status=tradingagents_runner.status())
+
+    @app.route("/api/tradingagents/status")
+    def api_tradingagents_status():
+        return jsonify(tradingagents_runner.status())
+
+    @app.route("/api/tradingagents/run", methods=["POST"])
+    def api_tradingagents_run():
+        try:
+            return jsonify(tradingagents_runner.start(request.get_json(silent=True))), 202
+        except TradingAgentsBusy as exc:
+            return jsonify({"error": str(exc)}), 409
+        except TradingAgentsError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except TradingAgentsUnavailable as exc:
+            return jsonify({"error": str(exc)}), 503
+
+    @app.route("/api/tradingagents/runs/<run_id>")
+    def api_tradingagents_run_status(run_id):
+        if not _is_loopback(request.remote_addr) and not _token_ok():
+            return jsonify({"error": "Research results are available only on this computer or with a dashboard token."}), 403
+        run = tradingagents_runner.get(run_id)
+        if run is None:
+            return jsonify({"error": "Unknown TradingAgents research run."}), 404
+        return jsonify(run)
 
     @app.route("/api/data-lab/status")
     def api_data_lab_status():
@@ -262,6 +313,19 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         except Exception as exc:
             logger.exception("Data Lab status unavailable")
             return jsonify({"error": f"Data Lab status unavailable: {exc}"}), 500
+
+    @app.route("/api/data-lab/nse/quote")
+    def api_data_lab_nse_quote():
+        symbol = request.args.get("symbol", "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&.-]{1,30}", symbol):
+            return jsonify({"error": "A valid NSE stock symbol is required."}), 400
+        try:
+            return jsonify(_service("data_lab", _new_data_lab).nse_equity_quote(symbol))
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except Exception as exc:
+            logger.exception("NSE equity quote request failed for %s", symbol)
+            return jsonify({"error": f"NSE equity quote unavailable: {exc}"}), 502
 
     @app.route("/api/data-lab/history")
     def api_data_lab_history():

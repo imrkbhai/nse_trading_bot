@@ -16,6 +16,13 @@
   .mc-pos { color: #3fb950; } .mc-neg { color: #f85149; }
   .mc-strip { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
   .mc-strip span b { font-variant-numeric: tabular-nums; }
+  .mc-report { margin-top: 12px; }
+  .mc-report-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 6px; }
+  .mc-report-scroll { overflow-x: auto; }
+  .mc-report table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mc-report th, .mc-report td { padding: 5px 8px; border-bottom: 1px solid #30363d; text-align: right; white-space: nowrap; }
+  .mc-report th:first-child, .mc-report td:first-child { text-align: left; }
+  .mc-report a { color: #79c0ff; }
 </style>
 <div class="mc-wrap mb-3" id="mcRoot" data-compact="{{ 'true' if ctx_compact else 'false' }}">
   <div class="mc-head">
@@ -34,6 +41,22 @@
   const n = (v, d = 0) => v == null ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d });
   const sgn = (v, d = 0, s = '') => v == null ? '—' : `<span class="${v > 0 ? 'mc-pos' : v < 0 ? 'mc-neg' : ''}">${v > 0 ? '+' : ''}${n(v, d)}${s}</span>`;
   const cell = (k, v, tip = '') => `<div class="mc-cell" title="${esc(tip)}"><small>${k}</small><b>${v}</b></div>`;
+
+  function renderFiiReport(rows, sourceUrl) {
+    const reportRows = (rows || []).map(row => `<tr>
+      <td>${esc(row.date || '—')}</td><td>${esc(row.category || '—')}</td>
+      <td>${n(row.buy, 2)}</td><td>${n(row.sell, 2)}</td><td>${sgn(row.net, 2)}</td>
+    </tr>`).join('');
+    return `<section class="mc-report" aria-label="NSE FII and DII cash-market report">
+      <div class="mc-report-head"><b>Latest NSE cash-market activity (₹ crore)</b>
+        <a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">NSE All Reports ↗</a>
+      </div>
+      ${reportRows ? `<div class="mc-report-scroll"><table>
+        <thead><tr><th>Date</th><th>Category</th><th>Buy (₹ cr)</th><th>Sell (₹ cr)</th><th>Net (₹ cr)</th></tr></thead>
+        <tbody>${reportRows}</tbody>
+      </table></div>` : '<div class="mc-muted">No FII/DII report rows are available.</div>'}
+    </section>`;
+  }
 
   function render(c) {
     const o = c.options || {}, nf = c.nifty || {}, b = c.bias || {}, reg = nf.regime || {}, piv = nf.pivots || {};
@@ -65,17 +88,18 @@
         ${cell('OI chg CE / PE', sgn(o.call_oi_chg_lakh, 1) + ' / ' + sgn(o.put_oi_chg_lakh, 1), 'Lakh contracts, ATM ±10 strikes')}
         ${cell('India VIX', n(o.vix, 2) + (o.vix_chg_pct != null ? ' ' + sgn(o.vix_chg_pct, 1, '%') : ''))}
         ${cell('Regime', esc(reg.label || '—'), reg.adx != null ? 'ADX ' + reg.adx + ' · EMA20 ' + reg.ema20 + ' vs EMA50 ' + reg.ema50 : '')}
-        ${cell('FII cash', fii ? sgn(fii.net, 0, ' cr') : '—', fii ? 'Buy ' + n(fii.buy) + ' / Sell ' + n(fii.sell) + ' · ' + (fii.date || '') : '')}
-        ${cell('DII cash', dii ? sgn(dii.net, 0, ' cr') : '—', dii ? 'Buy ' + n(dii.buy) + ' / Sell ' + n(dii.sell) + ' · ' + (dii.date || '') : '')}
+        ${cell('FII cash', fii ? sgn(fii.net, 0, ' cr') : '—', fii ? 'Buy ' + n(fii.buy) + ' / Sell ' + n(fii.sell) + ' · ' + (fii.date || '') : ((c.errors || {}).fii_dii || 'NSE returned no FII data'))}
+        ${cell('DII cash', dii ? sgn(dii.net, 0, ' cr') : '—', dii ? 'Buy ' + n(dii.buy) + ' / Sell ' + n(dii.sell) + ' · ' + (dii.date || '') : ((c.errors || {}).fii_dii || 'NSE returned no DII data'))}
         ${cell('CPR (BC–TC)', piv.bc ? n(piv.bc) + '–' + n(piv.tc) : '—', piv.pivot ? 'Pivot ' + piv.pivot + ' · width ' + piv.width_pct + '%' : '')}
         ${cell('R1 / S1', piv.r1 ? n(piv.r1) + ' / ' + n(piv.s1) : '—', piv.r2 ? 'R2 ' + piv.r2 + ' · S2 ' + piv.s2 : '')}
-        ${cell('Gap', nf.gap_pts != null ? sgn(nf.gap_pts, 1, ' pts') : '—', nf.prev ? 'vs prior close ' + nf.prev.close : '')}
+        ${cell('Latest gap', nf.gap_pts != null ? sgn(nf.gap_pts, 1, ' pts') : '—', nf.gap_pts != null ? (nf.gap_source || 'NSE index quote') + ' · ' + (nf.gap_as_of || 'session time unavailable') + ' · open ' + n(nf.gap_open) + ' vs previous close ' + n(nf.gap_previous_close) : ((c.errors || {}).nifty_gap || 'NSE gap unavailable'))}
         ${obEnabled ? cell('US 10Y yield', macro.DGS10 ? n(macro.DGS10.value, 2) + '%' : '—', macro.DGS10 ? 'FRED · ' + (macro.DGS10.date || '') : '') : ''}
         ${obEnabled ? cell('US CPI index', macro.CPIAUCSL ? n(macro.CPIAUCSL.value, 1) : '—', macro.CPIAUCSL ? 'FRED · ' + (macro.CPIAUCSL.date || '') : '') : ''}
         ${obEnabled ? cell('US unemployment', macro.UNRATE ? n(macro.UNRATE.value, 1) + '%' : '—', macro.UNRATE ? 'FRED · ' + (macro.UNRATE.date || '') : '') : ''}
         ${obEnabled ? cell('Nasdaq Composite', comp.price != null ? n(comp.price, 0) + (comp.change_percent != null ? ' ' + sgn(comp.change_percent, 2, '%') : '') : '—', 'OpenBB Nasdaq · context only') : ''}
       </div>
       <ul class="mc-notes">${(b.notes || []).map(x => `<li class="${esc(x.tone)}">${esc(x.text)}</li>`).join('')}</ul>
+      ${renderFiiReport(c.fii_dii, c.fii_dii_source_url || 'https://www.nseindia.in/all-reports')}
       <div class="mc-muted">Context only — not a trade signal. FII/DII are NSE provisional cash-market figures (₹ crore). OpenBB data is informational and does not affect signals.</div>`;
     }
     const errs = Object.entries(c.errors || {}).concat(

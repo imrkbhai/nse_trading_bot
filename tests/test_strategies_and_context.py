@@ -2,9 +2,11 @@ import base64
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
+import requests
 
 from dashboard.app import create_app
 from fyers_token_manager import TokenReminder, token_expiry, token_status
@@ -171,16 +173,68 @@ class ContextTests(unittest.TestCase):
     def test_service_snapshot_with_failing_fii(self):
         def boom():
             raise ConnectionError("blocked")
-        svc = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=boom)
+        gap = {"gap_pts": 29.15, "gap_open": 25677.65, "gap_previous_close": 25648.5, "gap_as_of": "2026-12-04"}
+        svc = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=boom,
+                                   gap_fetch=lambda: gap)
         ctx = svc.snapshot()
         self.assertEqual((ctx["options"]["put_wall"], ctx["options"]["call_wall"]), (24300, 24500))
         self.assertIn("fii_dii", ctx["errors"])
+        self.assertEqual(ctx["fii_dii_source_url"], "https://www.nseindia.in/all-reports")
         self.assertIn("regime", ctx["nifty"])
+        self.assertEqual(ctx["nifty"]["gap_pts"], 29.15)
         self.assertIs(svc.snapshot(), ctx)  # cached
+
+    def test_fii_dii_report_uses_cached_nse_data_without_market_dependencies(self):
+        records = [{"category": "FII", "date": "04-Dec-2026", "buy": 1200, "sell": 900, "net": 300}]
+        fetch = Mock(return_value=records)
+        svc = MarketContextService(
+            lambda: self.fail("report endpoint must not fetch option-chain data"),
+            lambda: self.fail("report endpoint must not fetch candles"),
+            fii_fetch=fetch,
+        )
+
+        report = svc.fii_dii_report()
+        self.assertEqual(report["provider"], "NSE")
+        self.assertEqual(report["source_url"], "https://www.nseindia.in/all-reports")
+        self.assertEqual(report["records"], records)
+        self.assertIsNone(report["error"])
+        self.assertEqual(svc.fii_dii_report()["records"], records)
+        fetch.assert_called_once_with()
+
+    def test_fii_dii_report_preserves_provider_error_while_cached(self):
+        response = requests.Response()
+        response.status_code = 503
+        fetch = Mock(side_effect=requests.HTTPError("blocked", response=response))
+        svc = MarketContextService(
+            lambda: self.fail("report endpoint must not fetch option-chain data"),
+            lambda: self.fail("report endpoint must not fetch candles"),
+            fii_fetch=fetch,
+        )
+
+        self.assertEqual(svc.fii_dii_report()["error"], "NSE unavailable (HTTP 503)")
+        self.assertEqual(svc.fii_dii_report()["error"], "NSE unavailable (HTTP 503)")
+        fetch.assert_called_once_with()
+
+    def test_nse_gap_is_independent_of_fyers_candles(self):
+        gap = {
+            "gap_pts": -12.4, "gap_open": 99.0, "gap_previous_close": 111.4,
+            "gap_as_of": "2026-12-04", "gap_source": "NSE NIFTY 50 index quote",
+        }
+        class EmptyClient:
+            def get_ohlcv(self, *args, **kwargs):
+                return pd.DataFrame()
+
+        empty_client = EmptyClient()
+        svc = MarketContextService(lambda: FakeChain(), lambda: empty_client, fii_fetch=lambda: [],
+                                   gap_fetch=lambda: gap)
+        ctx = svc.snapshot()
+        self.assertEqual(ctx["nifty"]["gap_pts"], -12.4)
+        self.assertEqual(ctx["nifty"]["gap_source"], gap["gap_source"])
+        self.assertIn("nifty", ctx["errors"])
 
     def test_openbb_context_is_included_without_changing_bias(self):
         svc = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=lambda: [],
-                                   openbb_provider=FakeOpenBB())
+                                   openbb_provider=FakeOpenBB(), gap_fetch=lambda: {})
         ctx = svc.snapshot()
         self.assertEqual(ctx["openbb"]["macro"]["DGS10"]["value"], 4.0)
         self.assertEqual(ctx["bias"], bias({
@@ -242,9 +296,15 @@ class RouteTests(unittest.TestCase):
         def candles(symbol, since):
             return frame("2026-11-09 09:15", [100, 101, 102])
 
-        ctx = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=lambda: [])
+        from types import SimpleNamespace
+
+        ctx = MarketContextService(lambda: FakeChain(), lambda: FakeClient(), fii_fetch=lambda: [],
+                                   gap_fetch=lambda: {})
         self.client = create_app(india_market=object(), global_market=object(), store=self.store,
                                  dashboard_token="", webhook_secret="", market_context=ctx, candle_fetch=candles,
+                                 data_lab=SimpleNamespace(nse_equity_quote=lambda symbol: {
+                                     "symbol": symbol, "last_price": 123.45, "source": "NSE equity quote",
+                                 }),
                                  ).test_client()
 
     def tearDown(self):
@@ -260,6 +320,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(d["candles"][0]["time"], int(datetime(2026, 11, 9, 9, 15, tzinfo=timezone.utc).timestamp()))
         self.assertEqual(self.client.get("/api/signals/9999").status_code, 404)
 
+    def test_nse_equity_quote_route(self):
+        response = self.client.get("/api/data-lab/nse/quote?symbol=tcs")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["symbol"], "TCS")
+        self.assertEqual(self.client.get("/api/data-lab/nse/quote?symbol=bad%2Fsymbol").status_code, 400)
+
     def test_new_pages_render(self):
         self.assertEqual(self.client.get("/backtests").status_code, 404)
         self.assertEqual(self.client.post("/api/backtest/run").status_code, 404)
@@ -267,7 +333,19 @@ class RouteTests(unittest.TestCase):
         for path in ("/market", "/"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertNotIn('href="/backtests"', html, path)
-        self.assertIn('id="mcRoot"', self.client.get("/market").get_data(as_text=True))
+        market_html = self.client.get("/market").get_data(as_text=True)
+        self.assertIn('id="mcRoot"', market_html)
+        self.assertIn("Latest NSE cash-market activity", market_html)
+        self.assertIn("Buy (₹ cr)", market_html)
+        self.assertIn("https://www.nseindia.in/all-reports", market_html)
+        self.assertIn('id="quoteForm"', self.client.get("/data-lab").get_data(as_text=True))
+        fii_dii_page = self.client.get("/fii-dii")
+        self.assertEqual(fii_dii_page.status_code, 200)
+        self.assertIn("FII/FPI &amp; DII report", fii_dii_page.get_data(as_text=True))
+        self.assertIn('href="/fii-dii"', fii_dii_page.get_data(as_text=True))
+        report = self.client.get("/api/market/fii-dii").get_json()
+        self.assertEqual(report["source_url"], "https://www.nseindia.in/all-reports")
+        self.assertIn("error", report)
         self.assertIn("openSignal", self.client.get("/").get_data(as_text=True))
 
 

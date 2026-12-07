@@ -43,9 +43,22 @@
 <main>
   <div class="heading">
     <div><h1><i class="bi bi-database me-2" style="color:var(--blue)"></i>Data Lab</h1>
-      <div class="muted">Explore NSE end-of-day history and market breadth from two independent data sources.</div></div>
+      <div class="muted">Explore NSE equity snapshots, end-of-day history and market breadth from independent data sources.</div></div>
     <div id="serviceStatus" class="status">Checking data sources…</div>
   </div>
+
+  <section class="panel">
+    <div class="row"><div><h2>NSE equity snapshot</h2>
+      <div class="muted">Uses NSE's equity quote endpoint; if it is blocked, the result is explicitly labelled as a pre-open snapshot.</div></div>
+      <div class="source" id="quoteSource">No request yet</div></div>
+    <form class="controls" id="quoteForm">
+      <label class="muted" for="quoteSymbol">NSE symbol</label>
+      <input class="control" id="quoteSymbol" name="symbol" value="TCS" maxlength="30" required autocomplete="off">
+      <button class="button" id="quoteButton" type="submit">Load NSE snapshot</button>
+    </form>
+    <div class="grid" id="quoteMetrics"></div>
+    <div class="muted" id="quoteMessage" role="status">Provider timestamp and source are shown with every result. A pre-open fallback may be stale and is not an intraday quote.</div>
+  </section>
 
   <section class="panel">
     <div class="row"><div><h2>Stock history</h2>
@@ -150,6 +163,25 @@
     table.appendChild(body);
     return table;
   }
+  function renderEquityQuote(data) {
+    const fields = [
+      ['last_price', 'Last price'], ['change', 'Change'], ['change_pct', 'Change %'],
+      ['previous_close', 'Previous close'], ['open', 'Open'], ['high', 'High'],
+      ['low', 'Low'], ['vwap', 'VWAP']
+    ];
+    $('quoteMetrics').replaceChildren();
+    fields.forEach(([key, label]) => {
+      if (data[key] === null || data[key] === undefined) return;
+      const card = document.createElement('div'); card.className = 'metric';
+      const title = document.createElement('div'); title.className = 'label'; title.textContent = label;
+      const value = document.createElement('div'); value.className = 'value';
+      value.textContent = format(data[key]) + (key === 'change_pct' ? '%' : '');
+      card.append(title, value); $('quoteMetrics').appendChild(card);
+    });
+    $('quoteSource').textContent = data.source || 'NSE';
+    const company = data.company_name ? ` · ${data.company_name}` : '';
+    $('quoteMessage').textContent = `${data.symbol}${company} · as of ${data.last_update || 'time unavailable'} · source: ${data.source}`;
+  }
   function setStatus(element, text, state) {
     element.textContent = text;
     element.className = 'status' + (state ? ' ' + state : '');
@@ -184,6 +216,23 @@
     if (!response.ok) throw new Error(data.error || response.statusText);
     return data;
   }
+  $('quoteForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('quoteButton');
+    button.disabled = true;
+    $('quoteMessage').textContent = 'Requesting an NSE equity snapshot…';
+    $('quoteMetrics').replaceChildren();
+    try {
+      const params = new URLSearchParams(new FormData(event.currentTarget));
+      const data = await fetchJson('/api/data-lab/nse/quote?' + params.toString());
+      renderEquityQuote(data);
+    } catch (error) {
+      $('quoteMessage').textContent = error.message;
+      $('quoteSource').textContent = 'Request failed';
+    } finally {
+      button.disabled = false;
+    }
+  });
   async function loadBreadth() {
     const data = await fetchJson('/api/data-lab/eod2/breadth');
     $('breadthMetrics').replaceChildren();

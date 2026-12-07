@@ -38,6 +38,7 @@ from dashboard.app import create_app
 from data.fyers_client import FyersClient
 from market.heatmap import INDEX_SYMBOLS as HEATMAP_INDEX_SYMBOLS
 from market.india_market import IndiaMarketService
+from market.nse_india import fetch_nse_live_market_data
 from fyers_token_manager import ensure_fyers_token
 from logging_setup import rotating_file_handler
 from wickline_sidecar import start_wickline_sidecar, stop_wickline_sidecar
@@ -182,6 +183,7 @@ def main():
         FyersClient(cfg.FYERS_CLIENT_ID, cfg.FYERS_ACCESS_TOKEN),
         refresh_seconds=cfg.MARKET_REFRESH_SECONDS,
         extra_symbols=HEATMAP_INDEX_SYMBOLS,
+        nse_market_fetch=fetch_nse_live_market_data,
     )
     india_market.start()
 
