@@ -11,7 +11,6 @@ Make sure you have:
 
 Dashboard: http://localhost:5000
 """
-import atexit
 import logging
 import os
 import signal
@@ -41,7 +40,6 @@ from market.india_market import IndiaMarketService
 from market.nse_india import fetch_nse_live_market_data
 from fyers_token_manager import ensure_fyers_token
 from logging_setup import rotating_file_handler
-from wickline_sidecar import start_wickline_sidecar, stop_wickline_sidecar
 
 # ── Logging setup ─────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -156,9 +154,6 @@ def main():
                 "🔴 Bot could not start: Fyers token expired and auto-refresh failed. "
                 "Run `python auth_fyers.py`.")
         sys.exit(1)
-
-    wickline_process = start_wickline_sidecar()
-    atexit.register(stop_wickline_sidecar, wickline_process)
 
     # This runner is deliberately signals-only even if the local .env enables
     # AUTO_TRADE_ENABLED for another workflow.

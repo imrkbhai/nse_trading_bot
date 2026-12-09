@@ -104,6 +104,25 @@ FX_SYMBOLS: List[FxSymbol] = [
     FxSymbol("XAGUSD", "SI=F", "Silver Spot / US Dollar (live, matched to TradingView TVC:SILVER)", "commodity", 3,
              binance="XAGUSDT", spot_tv="TVC:SILVER"),
     FxSymbol("DXY", "DX-Y.NYB", "US Dollar Index (Yahoo, delayed)", "index", 3, "ICE"),
+    # Instruments the Forex page links to (previously charted by the removed Wickline app).
+    FxSymbol("AUDJPY", "AUDJPY=X", "Australian Dollar / Japanese Yen", "forex", 3),
+    FxSymbol("EURCHF", "EURCHF=X", "Euro / Swiss Franc", "forex", 5),
+    FxSymbol("XPTUSD", "PL=F", "Platinum Futures, continuous (Yahoo, delayed)", "futures", 2, "NYMEX"),
+    FxSymbol("XCUUSD", "HG=F", "Copper Futures, continuous (Yahoo, delayed)", "futures", 4, "COMEX"),
+    FxSymbol("USOIL", "CL=F", "WTI Crude Oil Futures, continuous (Yahoo, delayed)", "futures", 2, "NYMEX"),
+    FxSymbol("UKOIL", "BZ=F", "Brent Crude Oil Futures, continuous (Yahoo, delayed)", "futures", 2, "ICE"),
+    FxSymbol("NATGAS", "NG=F", "Natural Gas Futures, continuous (Yahoo, delayed)", "futures", 3, "NYMEX"),
+    FxSymbol("SP500", "^GSPC", "S&P 500 Index (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("DOW", "^DJI", "Dow Jones Industrial Average (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("NASDAQ", "^IXIC", "Nasdaq Composite (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("FTSE100", "^FTSE", "FTSE 100 (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("DAX", "^GDAXI", "DAX (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("CAC40", "^FCHI", "CAC 40 (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("NIKKEI", "^N225", "Nikkei 225 (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("HANGSENG", "^HSI", "Hang Seng (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("SHANGHAI", "000001.SS", "SSE Composite (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("ASX200", "^AXJO", "S&P/ASX 200 (Yahoo, delayed)", "index", 2, "INDEX"),
+    FxSymbol("KOSPI", "^KS11", "KOSPI (Yahoo, delayed)", "index", 2, "INDEX"),
 ]
 _FX_BY_TICKER = {s.ticker: s for s in FX_SYMBOLS}
 

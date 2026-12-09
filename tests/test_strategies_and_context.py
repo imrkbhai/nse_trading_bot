@@ -330,13 +330,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/backtests").status_code, 404)
         self.assertEqual(self.client.post("/api/backtest/run").status_code, 404)
         self.assertEqual(self.client.get("/api/backtest/reports").status_code, 404)
-        for path in ("/market", "/"):
+        for path in ("/market", "/terminal"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertNotIn('href="/backtests"', html, path)
         market_html = self.client.get("/market").get_data(as_text=True)
-        self.assertIn('id="mcRoot"', market_html)
-        self.assertIn("Latest NSE cash-market activity", market_html)
-        self.assertIn("Buy (₹ cr)", market_html)
+        self.assertNotIn('id="mcRoot"', market_html)                      # context panel removed from Market
+        self.assertIn('id="nseReportsBtn"', market_html)
         self.assertIn("https://www.nseindia.in/all-reports", market_html)
         self.assertIn('id="quoteForm"', self.client.get("/data-lab").get_data(as_text=True))
         fii_dii_page = self.client.get("/fii-dii")
@@ -346,7 +345,6 @@ class RouteTests(unittest.TestCase):
         report = self.client.get("/api/market/fii-dii").get_json()
         self.assertEqual(report["source_url"], "https://www.nseindia.in/all-reports")
         self.assertIn("error", report)
-        self.assertIn("openSignal", self.client.get("/").get_data(as_text=True))
 
 
 if __name__ == "__main__":

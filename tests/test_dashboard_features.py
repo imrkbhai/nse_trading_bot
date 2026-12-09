@@ -392,14 +392,20 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("a | b", text)
 
     def test_pages_render_with_shared_nav(self):
-        for path in ("/performance", "/", "/watchlist", "/market-lab/native"):
+        root = self.client.get("/")
+        self.assertEqual(root.status_code, 302)
+        self.assertEqual(root.headers["Location"], "/terminal")       # the NSE BOT tab is the Terminal
+        for path in ("/performance", "/terminal", "/watchlist", "/market-lab/native"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
             self.assertNotIn('href="/ai-lens"', html, path)
             self.assertIn('href="/ai-research"', html, path)
             self.assertNotIn('>Signals</span>', html, path)
-            self.assertIn('class="gn-brand" href="/"', html, path)
+            self.assertNotIn('class="gn-brand"', html, path)
+            self.assertNotIn('href="/"', html, path)
+            self.assertIn('href="/terminal" title="📈 NSE BOT"><span>📈 NSE BOT</span>', html, path)
+            self.assertNotIn('<span>Terminal</span>', html, path)
             self.assertNotIn('href="/watchlist"', html, path)
             self.assertIn('href="/chart"', html, path)
             self.assertIn('href="/market-lab"', html, path)
@@ -412,8 +418,6 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(ai_research.status_code, 200)
         self.assertIn("Full research team", ai_research.get_data(as_text=True))
         self.assertEqual(self.client.get("/api/tradingagents/status").status_code, 200)
-        home = self.client.get("/").get_data(as_text=True)
-        self.assertIn("Market health", home)
         chart = self.client.get("/pine-chart").get_data(as_text=True)
         self.assertIn("name: 'VWAP + EMA 20'", chart)
         self.assertIn("loadSharedFavs", chart)
@@ -446,6 +450,16 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("class Chart", html)             # the script survived Jinja (raw block) intact
         self.assertIn("/api/chart/bars", html)
         self.assertIn("pinets@0.13.1", html)           # Pine scripts run through the pinned PineTS build
+
+    def test_terminal_has_reference_style_workspace_without_order_controls(self):
+        html = self.client.get("/terminal").get_data(as_text=True)
+        for marker in ('class="drawbar"', 'data-draw="fib"', 'id="hideDrawBtn"', 'id="details"',
+                       'data-scale="pct"', 'data-scale="log"', 'data-scale="auto"', 'id="sideTabs"',
+                       "function drawDetails", "fibLevels"):
+            self.assertIn(marker, html)
+        self.assertIn("read-only", html)
+        for order_control in ('title="Buy"', 'title="Sell"', "Scalper", "Account Manager", "place_order"):
+            self.assertNotIn(order_control, html)
 
     def test_dedicated_lightweight_charts_page_is_removed(self):
         response = self.client.get("/lightweight-charts")

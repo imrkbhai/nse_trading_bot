@@ -33,6 +33,21 @@
   th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-transform:uppercase; font-size:.7rem; }
   th:first-child,td:first-child,th:nth-child(2),td:nth-child(2) { text-align:left; }
   .source-note { border-left:3px solid var(--blue); padding:8px 11px; background:#1f6feb12; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:7px; overflow:hidden; }
+  .seg button { background:transparent; color:var(--muted); border:0; padding:6px 14px; cursor:pointer; font:inherit; }
+  .seg button + button { border-left:1px solid var(--border); }
+  .seg button.on { background:#1f6feb33; color:#fff; }
+  .pcard { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; cursor:pointer; }
+  .pcard.on { border-color:#388bfd; box-shadow:inset 0 0 0 1px #388bfd55; }
+  .pcard h3 { margin:0 0 8px; font-size:1rem; display:flex; justify-content:space-between; align-items:center; }
+  .kv { display:flex; justify-content:space-between; gap:8px; font-size:.84rem; padding:2px 0; font-variant-numeric:tabular-nums; }
+  .kv > span:first-child { color:var(--muted); }
+  .lsbar { display:flex; height:6px; border-radius:3px; overflow:hidden; background:#30363d; margin:6px 0 2px; }
+  .lsbar .l { background:var(--green); } .lsbar .s { background:var(--red); }
+  .chart { width:100%; height:220px; display:block; margin-top:8px; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.78rem; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  h2 { font-size:1.1rem; margin:26px 0 4px; }
   @media(max-width:650px) { main { padding:12px; } .actions { width:100%; } }
 </style>
 </head>
@@ -42,8 +57,58 @@
   <div class="heading">
     <div>
       <h1><i class="bi bi-bar-chart-line me-2" style="color:var(--blue)"></i>FII/FPI &amp; DII report</h1>
-      <div class="muted">NSE provisional cash-market activity, with buy, sell and net values in ₹ crore.</div>
+      <div class="muted">NSE F&amp;O positions by participant (FII, DII, Pro, Client) and provisional cash-market activity.</div>
     </div>
+  </div>
+
+  <h2>F&amp;O positions by participant</h2>
+  <div class="source-note muted">
+    Source: NSE's daily <a class="button-link" href="https://www.nseindia.com/all-reports-derivatives" target="_blank" rel="noopener noreferrer">participant-wise open interest ↗</a>
+    file (contracts outstanding at the close), published after market hours. Today's file appears in the evening; until then the latest session is the previous trading day.
+  </div>
+  <div class="status" id="foStatus" role="status" aria-live="polite">Loading NSE participant data…</div>
+
+  <section class="grid" id="foCards" aria-label="Latest participant positions"></section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div><strong>Latest session · all participants</strong><div class="muted" id="foAsOf">—</div></div>
+      <button class="button" type="button" id="foReload"><i class="bi bi-arrow-clockwise"></i> Reload</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Participant</th><th>Idx fut long</th><th>Idx fut short</th><th>Idx fut net</th><th>Long %</th>
+          <th>Stock fut net</th><th>Idx call long</th><th>Idx call short</th><th>Idx put long</th><th>Idx put short</th></tr></thead>
+        <tbody id="foLatest"><tr><td colspan="10" class="muted" style="text-align:left">Waiting for NSE data…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div><strong id="foHistTitle">History</strong><div class="muted">Contracts; change is versus the previous trading session.</div></div>
+      <div class="actions">
+        <div class="seg" id="foPick" role="group" aria-label="Participant"></div>
+        <div class="seg" id="foDays" role="group" aria-label="Sessions"></div>
+        <button class="button" type="button" id="foCsv" disabled><i class="bi bi-download"></i> CSV</button>
+      </div>
+    </div>
+    <div class="legend"><span><i style="background:var(--green)"></i>Net long</span><span><i style="background:var(--red)"></i>Net short</span><span><i style="background:var(--amber)"></i>Long %</span></div>
+    <svg class="chart" id="foFutChart" role="img" aria-label="Index futures net position by session"></svg>
+    <div class="legend"><span><i style="background:var(--green)"></i>Change in net calls</span><span><i style="background:var(--red)"></i>Change in net puts</span></div>
+    <svg class="chart" id="foOptChart" role="img" aria-label="Daily change in index option net calls and puts"></svg>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Participant</th><th>Idx fut long</th><th>Idx fut short</th><th>Idx fut net</th><th>Net chg</th><th>Long %</th>
+          <th>Idx call net</th><th>Call chg</th><th>Idx put net</th><th>Put chg</th><th>Stock fut net</th></tr></thead>
+        <tbody id="foHistory"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <h2>Cash market (provisional)</h2>
+  <div class="heading" style="margin-bottom:0">
+    <div class="muted">NSE provisional cash-market activity, with buy, sell and net values in ₹ crore.</div>
     <div class="actions">
       <button class="button" type="button" id="reloadReport"><i class="bi bi-arrow-clockwise"></i> Reload</button>
       <button class="button" type="button" id="downloadReport" disabled><i class="bi bi-download"></i> Download CSV</button>
@@ -156,6 +221,150 @@
   reloadButton.addEventListener('click', loadReport);
   downloadButton.addEventListener('click', downloadCsv);
   loadReport();
+})();
+
+(function () {
+  const PARTS = ['FII', 'DII', 'Pro', 'Client'];
+  const DAY_OPTIONS = [10, 20, 40];
+  const state = { pick: 'FII', days: 20, data: null };
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const int = v => v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('en-IN');
+  const sint = v => {
+    if (v == null || !Number.isFinite(Number(v))) return '<span class="muted">—</span>';
+    const n = Number(v);
+    return `<span class="${n > 0 ? 'up' : n < 0 ? 'down' : ''}">${n > 0 ? '+' : ''}${n.toLocaleString('en-IN')}</span>`;
+  };
+  const pct = v => v == null ? '—' : `${Number(v).toFixed(1)}%`;
+  const dfmt = iso => new Date(`${iso}T00:00:00+05:30`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  const dshort = iso => new Date(`${iso}T00:00:00+05:30`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
+
+  function renderControls() {
+    $('foPick').innerHTML = PARTS.map(p => `<button type="button" data-pick="${p}" class="${p === state.pick ? 'on' : ''}">${p}</button>`).join('');
+    $('foDays').innerHTML = DAY_OPTIONS.map(d => `<button type="button" data-days="${d}" class="${d === state.days ? 'on' : ''}">${d}D</button>`).join('');
+  }
+
+  function renderCards(latest) {
+    $('foCards').innerHTML = PARTS.map(name => {
+      const p = latest.participants[name]; if (!p) return '';
+      const l = p.fut_idx_long_pct ?? 50;
+      return `<div class="pcard${name === state.pick ? ' on' : ''}" data-pick="${name}" role="button" tabindex="0" aria-label="Show ${name} history">
+        <h3>${name}<span class="muted" style="font-size:.75rem;font-weight:400">index futures</span></h3>
+        <div class="kv"><span>Net</span><b>${sint(p.fut_idx_net)}</b></div>
+        <div class="kv"><span>Net change</span><span>${sint(p.fut_idx_net_chg)}</span></div>
+        <div class="lsbar" title="Long ${pct(l)} · short ${pct(100 - l)}"><div class="l" style="width:${l}%"></div><div class="s" style="width:${100 - l}%"></div></div>
+        <div class="kv"><span>Long / short</span><span>${pct(l)} / ${pct(100 - l)}</span></div>
+        <div class="kv"><span>Idx call net (chg)</span><span>${sint(p.opt_idx_call_net)} (${sint(p.opt_idx_call_net_chg)})</span></div>
+        <div class="kv"><span>Idx put net (chg)</span><span>${sint(p.opt_idx_put_net)} (${sint(p.opt_idx_put_net_chg)})</span></div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderLatest(latest) {
+    $('foAsOf').textContent = `As on ${dfmt(latest.date)} · contracts`;
+    $('foLatest').innerHTML = PARTS.map(name => {
+      const p = latest.participants[name]; if (!p) return '';
+      return `<tr><td>${name}</td><td>${int(p.fut_idx_long)}</td><td>${int(p.fut_idx_short)}</td><td>${sint(p.fut_idx_net)}</td><td>${pct(p.fut_idx_long_pct)}</td>
+        <td>${sint(p.fut_stk_net)}</td><td>${int(p.opt_idx_call_long)}</td><td>${int(p.opt_idx_call_short)}</td><td>${int(p.opt_idx_put_long)}</td><td>${int(p.opt_idx_put_short)}</td></tr>`;
+    }).join('');
+  }
+
+  // Bar chart with a zero line; `series` is [{values, color}] drawn side by side per session.
+  function barChart(svg, labels, series, line) {
+    const W = svg.clientWidth || 900, H = 220, padL = 70, padR = line ? 44 : 12, padT = 10, padB = 26;
+    const all = series.flatMap(s => s.values).filter(v => v != null);
+    if (!all.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" fill="#8b949e" text-anchor="middle" font-size="12">No data</text>`; return; }
+    let hi = Math.max(0, ...all), lo = Math.min(0, ...all); if (hi === lo) hi = lo + 1;
+    const y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
+    const slot = (W - padL - padR) / labels.length, bw = Math.max(2, slot * 0.7 / series.length);
+    let out = `<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" stroke="#30363d"/>`;
+    for (const v of [hi, lo]) out += `<text x="${padL - 6}" y="${y(v) + 4}" fill="#8b949e" font-size="11" text-anchor="end">${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</text>`;
+    labels.forEach((lab, i) => {
+      const x0 = padL + i * slot + slot * 0.15;
+      series.forEach((s, k) => {
+        const v = s.values[i]; if (v == null) return;
+        const color = typeof s.color === 'function' ? s.color(v) : s.color;
+        out += `<rect x="${x0 + k * bw}" y="${Math.min(y(v), y(0))}" width="${bw - 1}" height="${Math.max(1, Math.abs(y(v) - y(0)))}" fill="${color}"><title>${esc(lab)}: ${Number(v).toLocaleString('en-IN')}</title></rect>`;
+      });
+      const step = Math.ceil(labels.length / 10), last = labels.length - 1;
+      if ((i % step === 0 && last - i > step / 2) || i === last) out += `<text x="${padL + i * slot + slot / 2}" y="${H - 8}" fill="#8b949e" font-size="11" text-anchor="middle">${esc(lab)}</text>`;
+    });
+    if (line) {
+      const ly = v => padT + (100 - v) / 100 * (H - padT - padB);
+      const pts = line.map((v, i) => v == null ? null : `${padL + i * slot + slot / 2},${ly(v)}`).filter(Boolean).join(' ');
+      out += `<polyline points="${pts}" fill="none" stroke="#d29922" stroke-width="2"/>`;
+      for (const v of [0, 50, 100]) out += `<text x="${W - padR + 6}" y="${ly(v) + 4}" fill="#d29922" font-size="11">${v}%</text>`;
+    }
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = out;
+  }
+
+  function renderHistory() {
+    const data = state.data; if (!data) return;
+    const name = state.pick, rows = data.sessions.map(s => ({ date: s.date, p: s.participants[name] })).filter(r => r.p);
+    $('foHistTitle').textContent = `${name} · last ${rows.length} sessions`;
+    const labels = rows.map(r => dshort(r.date));
+    barChart($('foFutChart'), labels, [{ values: rows.map(r => r.p.fut_idx_net), color: v => v >= 0 ? '#3fb950' : '#f85149' }], rows.map(r => r.p.fut_idx_long_pct));
+    barChart($('foOptChart'), labels, [
+      { values: rows.map(r => r.p.opt_idx_call_net_chg), color: '#3fb950' },
+      { values: rows.map(r => r.p.opt_idx_put_net_chg), color: '#f85149' },
+    ]);
+    $('foHistory').innerHTML = rows.slice().reverse().map(r => `<tr><td>${dfmt(r.date)}</td><td>${name}</td>
+      <td>${int(r.p.fut_idx_long)}</td><td>${int(r.p.fut_idx_short)}</td><td>${sint(r.p.fut_idx_net)}</td><td>${sint(r.p.fut_idx_net_chg)}</td><td>${pct(r.p.fut_idx_long_pct)}</td>
+      <td>${sint(r.p.opt_idx_call_net)}</td><td>${sint(r.p.opt_idx_call_net_chg)}</td><td>${sint(r.p.opt_idx_put_net)}</td><td>${sint(r.p.opt_idx_put_net_chg)}</td><td>${sint(r.p.fut_stk_net)}</td></tr>`).join('');
+    $('foCsv').disabled = rows.length === 0;
+  }
+
+  function render() {
+    renderControls();
+    if (!state.data) return;
+    renderCards(state.data.latest); renderLatest(state.data.latest); renderHistory();
+  }
+
+  async function load() {
+    $('foReload').disabled = true;
+    $('foStatus').className = 'status'; $('foStatus').textContent = 'Loading NSE participant data…';
+    try {
+      const res = await fetch(`/api/market/fii-dii/participants?days=${state.days}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      state.data = data;
+      const skipped = (data.errors || []).length;
+      $('foStatus').className = skipped ? 'status error' : 'status ready';
+      $('foStatus').textContent = `Source: ${data.source} · latest session ${dfmt(data.latest.date)}` +
+        (skipped ? ` · ${skipped} session(s) could not be read: ${data.errors[0]}` : '');
+    } catch (e) {
+      state.data = null;
+      $('foStatus').className = 'status error'; $('foStatus').textContent = `NSE participant data unavailable: ${e.message}`;
+      $('foCards').innerHTML = ''; $('foHistory').innerHTML = '';
+      $('foLatest').innerHTML = '<tr><td colspan="10" class="muted" style="text-align:left">No data.</td></tr>';
+    } finally { $('foReload').disabled = false; render(); }
+  }
+
+  function csv() {
+    const data = state.data; if (!data) return;
+    const cols = ['fut_idx_long', 'fut_idx_short', 'fut_idx_net', 'fut_idx_net_chg', 'fut_idx_long_pct', 'fut_stk_long', 'fut_stk_short', 'fut_stk_net',
+      'opt_idx_call_long', 'opt_idx_call_short', 'opt_idx_call_net', 'opt_idx_call_net_chg', 'opt_idx_put_long', 'opt_idx_put_short', 'opt_idx_put_net', 'opt_idx_put_net_chg'];
+    const lines = [['date', 'participant', ...cols].join(',')];
+    for (const s of data.sessions) for (const name of PARTS) {
+      const p = s.participants[name]; if (p) lines.push([s.date, name, ...cols.map(c => p[c] ?? '')].join(','));
+    }
+    const url = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `nse-participant-oi-${data.latest.date}.csv`; a.click(); URL.revokeObjectURL(url);
+  }
+
+  document.addEventListener('click', e => {
+    const pick = e.target.closest('[data-pick]'); if (pick) { state.pick = pick.dataset.pick; render(); }
+    const days = e.target.closest('[data-days]'); if (days) { state.days = Number(days.dataset.days); load(); }
+  });
+  document.addEventListener('keydown', e => {
+    const card = e.target.closest && e.target.closest('.pcard[data-pick]');
+    if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); state.pick = card.dataset.pick; render(); }
+  });
+  $('foReload').addEventListener('click', load);
+  $('foCsv').addEventListener('click', csv);
+  window.addEventListener('resize', () => renderHistory());
+  load();
 })();
 </script>
 </body>

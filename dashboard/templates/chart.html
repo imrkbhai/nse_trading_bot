@@ -4,20 +4,34 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Charts · Pine Script</title>
-<!-- Pinned, unmodified packages: Vela (Apache-2.0) + Vela-PineTS / PineTS (AGPL-3.0). -->
+<!-- Pinned, unmodified packages: Vela + Vela UI (Apache-2.0) and Vela-PineTS / PineTS (AGPL-3.0).
+     Every Vela module resolves to one URL, so the plugin registries (side panels, actions) are shared. -->
+{%- set vela_ver = "0.11.2" -%}
+{%- set vela_ui_ver = "0.4.7" -%}
+{%- set zag_ver = "1.47.0" -%}
+{%- set vela_ui_entries = ["badge", "button", "callout-bubble", "checkbox", "color", "color-picker", "context-menu",
+     "css", "date-picker", "dialog", "dispose", "drawer", "dropdown-menu", "empty", "field", "glyph-select",
+     "headless", "icons", "input", "kit-text", "number-input", "palette", "popover", "select", "styles",
+     "surface-events", "surface-exit", "t", "tabs", "text-area", "theme", "toast", "toggle-group", "tooltip", "zag"] -%}
+{%- set zag_packages = ["clipboard", "collapsible", "dialog", "file-upload", "listbox", "menu", "number-input",
+     "slider", "switch", "tabs", "toggle-group", "tooltip", "vanilla"] %}
 <script type="importmap">
 {
   "imports": {
-    "@luxalgo/vela": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/index.js",
-    "@luxalgo/vela/workspace": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/workspace.js",
-    "@luxalgo/vela/plugin": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/plugin.js",
-    "@luxalgo/vela/providers/binance": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@0.9.3/dist/providers/binance.js",
-    "@luxalgo/vela-pinets": "https://cdn.jsdelivr.net/npm/@luxalgo/vela-pinets@0.3.2/dist/index.js",
-    "pinets": "https://cdn.jsdelivr.net/npm/pinets@0.13.1/dist/pinets.min.browser.es.js",
-    "@zag-js/vanilla": "https://cdn.jsdelivr.net/npm/@zag-js/vanilla@1.47.0/+esm",
-    "@zag-js/dialog": "https://cdn.jsdelivr.net/npm/@zag-js/dialog@1.47.0/+esm",
-    "@zag-js/menu": "https://cdn.jsdelivr.net/npm/@zag-js/menu@1.47.0/+esm",
-    "@zag-js/tooltip": "https://cdn.jsdelivr.net/npm/@zag-js/tooltip@1.47.0/+esm"
+    "@luxalgo/vela": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@{{ vela_ver }}/dist/index.js",
+    "@luxalgo/vela/workspace": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@{{ vela_ver }}/dist/workspace.js",
+    "@luxalgo/vela/plugin": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@{{ vela_ver }}/dist/plugin.js",
+    "@luxalgo/vela/ui": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@{{ vela_ver }}/dist/ui.js",
+    "@luxalgo/vela/providers/binance": "https://cdn.jsdelivr.net/npm/@luxalgo/vela@{{ vela_ver }}/dist/providers/binance.js",
+    "@luxalgo/vela-ui": "https://cdn.jsdelivr.net/npm/@luxalgo/vela-ui@{{ vela_ui_ver }}/dist/index.js",
+    {%- for entry in vela_ui_entries %}
+    "@luxalgo/vela-ui/{{ entry }}": "https://cdn.jsdelivr.net/npm/@luxalgo/vela-ui@{{ vela_ui_ver }}/dist/{{ entry }}.js",
+    {%- endfor %}
+    {%- for pkg in zag_packages %}
+    "@zag-js/{{ pkg }}": "https://cdn.jsdelivr.net/npm/@zag-js/{{ pkg }}@{{ zag_ver }}/+esm",
+    {%- endfor %}
+    "@luxalgo/vela-pinets": "https://cdn.jsdelivr.net/npm/@luxalgo/vela-pinets@0.3.6/dist/index.js",
+    "pinets": "https://cdn.jsdelivr.net/npm/pinets@0.13.1/dist/pinets.min.browser.es.js"
   }
 }
 </script>
