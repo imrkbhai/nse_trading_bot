@@ -164,12 +164,13 @@
 
   function showRecords(data) {
     records = Array.isArray(data.records) ? data.records : [];
+    const history = Array.isArray(data.history) && data.history.length ? data.history : records;
     const fii = records.find(row => row.category === 'FII');
     const dii = records.find(row => row.category === 'DII');
     document.getElementById('fiiNet').innerHTML = fii ? signed(fii.net) : '—';
     document.getElementById('diiNet').innerHTML = dii ? signed(dii.net) : '—';
-    const dates = records.map(row => row.date).filter(Boolean).sort();
-    document.getElementById('reportDate').textContent = dates.length ? dates[dates.length - 1] : '—';
+    document.getElementById('reportDate').textContent = records.length && records[0].date ? records[0].date : '—';
+    records = history;
     document.getElementById('recordCount').textContent = `${records.length} ${records.length === 1 ? 'row' : 'rows'}`;
     rowsEl.innerHTML = records.length ? records.map(row => `<tr>
       <td>${esc(row.date || '—')}</td><td>${esc(row.category || '—')}</td>
@@ -187,12 +188,16 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       showRecords(data);
-      if (data.error) {
+      const savedAt = data.saved_at ? new Date(data.saved_at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:false}) : null;
+      if (data.from_saved) {
+        statusEl.className = 'status';
+        statusEl.textContent = `NSE is unreachable right now, so this is the last report the bot downloaded${savedAt ? ` (saved ${savedAt} IST)` : ''}. It retries every 15 minutes, 17:00–23:45 IST on weekdays.`;
+      } else if (data.error) {
         statusEl.className = 'status error';
-        statusEl.textContent = data.error;
+        statusEl.textContent = `${data.error}. No saved report yet; the bot retries every 15 minutes, 17:00–23:45 IST on weekdays.`;
       } else {
         statusEl.className = 'status ready';
-        statusEl.textContent = `Source: ${data.provider || 'NSE'} · report rows loaded`;
+        statusEl.textContent = `Source: ${data.provider || 'NSE'} · downloaded and saved${savedAt ? ` ${savedAt} IST` : ''}`;
       }
     } catch (error) {
       records = [];

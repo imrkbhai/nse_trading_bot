@@ -74,6 +74,6 @@ def test_heatmap_routes():
     assert client.get("/api/market/heatmap").get_json()["status"] == "ok"
     page = client.get("/heatmap")
     assert page.status_code == 200 and b"NSE Heatmap" in page.data
-    assert b'class="gn-link gn-active" href="/market"' in page.data          # reached from the Market tab
-    assert b'href="/heatmap"' not in client.get("/fii-dii").data             # no longer in the shared header
+    assert b'class="gn-menu-item gn-active" role="menuitem" href="/heatmap"' in page.data  # Trade menu item
+    assert b'role="menuitem" href="/heatmap"' in client.get("/fii-dii").data  # in the shared header's Trade menu
     assert b'id="heatmapBtn" title="Open the NSE sector heatmap"' in client.get("/market").data

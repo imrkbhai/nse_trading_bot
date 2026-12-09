@@ -5,10 +5,13 @@ error instead of breaking the panel. This is context, not a trade signal.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -52,6 +55,57 @@ def parse_fii_dii(data) -> List[dict]:
                     "date": item.get("date"), "buy": _num(item.get("buyValue")),
                     "sell": _num(item.get("sellValue")), "net": net})
     return out
+
+
+FII_DII_HISTORY_DAYS = 60
+
+
+def _report_day(value) -> datetime:
+    try:
+        return datetime.strptime(str(value), "%d-%b-%Y")
+    except ValueError:
+        return datetime.min
+
+
+class FiiDiiStore:
+    """Every FII/DII cash report downloaded from NSE, kept on disk so the page can show the
+    last one (labelled with its date) while NSE is unreachable."""
+
+    def __init__(self, path: Path, max_days: int = FII_DII_HISTORY_DAYS):
+        self.path = Path(path)
+        self.max_days = max_days
+
+    def load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"saved_at": None, "records": []}
+        except (OSError, ValueError) as exc:
+            logger.warning("Saved FII/DII report unreadable (%s): %s", self.path, exc)
+            return {"saved_at": None, "records": []}
+        if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+            return {"saved_at": None, "records": []}
+        return data
+
+    def save(self, records: List[dict]) -> dict:
+        merged = {(r.get("date"), r.get("category")): r for r in self.load()["records"]}
+        merged.update({(r.get("date"), r.get("category")): r for r in records})
+        days = sorted({d for d, _ in merged}, key=_report_day, reverse=True)[: self.max_days]
+        keep = sorted((r for (d, _), r in merged.items() if d in days),
+                      key=lambda r: (_report_day(r.get("date")), str(r.get("category"))), reverse=True)
+        out = {"saved_at": datetime.now(IST).isoformat(timespec="seconds"), "records": keep}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out, indent=1), encoding="utf-8")
+        os.replace(tmp, self.path)
+        return out
+
+    def latest(self) -> List[dict]:
+        records = self.load()["records"]
+        if not records:
+            return []
+        day = max((r.get("date") for r in records), key=_report_day)
+        return [r for r in records if r.get("date") == day]
 
 
 def cpr(high: float, low: float, close: float) -> dict:
@@ -147,10 +201,11 @@ class MarketContextService:
     def __init__(self, chain_service: Callable[[], object], client: Callable[[], object],
                  fii_fetch: Callable[[], List[dict]] = fetch_fii_dii, ttl: float = 60.0, fii_ttl: float = 1800.0,
                  regime_cfg: Optional[dict] = None, openbb_provider: Optional[object] = None,
-                 gap_fetch: Callable[[], dict] = fetch_nifty_index_gap):
+                 gap_fetch: Callable[[], dict] = fetch_nifty_index_gap, fii_store: Optional[FiiDiiStore] = None):
         self._chain = chain_service
         self._client = client
         self._fii_fetch = fii_fetch
+        self._fii_store = fii_store
         self._gap_fetch = gap_fetch
         self._openbb = openbb_provider
         self.ttl, self.fii_ttl = ttl, fii_ttl
@@ -194,15 +249,22 @@ class MarketContextService:
         with self._lock:
             ctx: dict = {"errors": {}}
             records = self._fii_dii(ctx)
+            saved = self._fii_store.load() if self._fii_store else {"saved_at": None, "records": []}
+            error = ctx["errors"].get("fii_dii")
             return {
                 "provider": "NSE",
                 "source_url": NSE_FII_DII_REPORT_URL,
                 "records": records,
-                "error": ctx["errors"].get("fii_dii"),
+                "history": saved["records"] or records,
+                "saved_at": saved["saved_at"],
+                "from_saved": bool(error and records),
+                "error": error,
             }
 
     def _fii_dii(self, ctx: dict) -> List[dict]:
-        if self._fii and time.monotonic() - self._fii[0] < (self.fii_ttl if self._fii[1] else 300):
+        # A fresh download is kept for fii_ttl; a failure (even one answered from the saved
+        # report) is retried after five minutes.
+        if self._fii and time.monotonic() - self._fii[0] < (self.fii_ttl if self._fii[1] and not self._fii[2] else 300):
             data = self._fii[1]
             error = self._fii[2]
             if error:
@@ -217,8 +279,19 @@ class MarketContextService:
                 status_code = getattr(getattr(exc, "response", None), "status_code", None)
                 detail = f"HTTP {status_code}" if status_code is not None else type(exc).__name__
                 error = f"NSE unavailable ({detail})"
+            if data and self._fii_store:
+                try:
+                    self._fii_store.save(data)
+                except OSError as exc:
+                    logger.warning("Could not save the FII/DII report: %s", exc)
+            elif not data and self._fii_store:
+                error = error or "NSE returned no data"
+                data = self._fii_store.latest()
+                if data:
+                    error = f"{error}; showing the last downloaded report ({data[0].get('date')})"
         if not data and "fii_dii" not in ctx["errors"]:
             error = error or "NSE returned no data"
+        if error:
             ctx["errors"]["fii_dii"] = error
         self._fii = (time.monotonic(), data, error)
         return data

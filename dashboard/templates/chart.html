@@ -102,6 +102,48 @@
              font: 12px/1.45 Consolas, monospace; }
   #console .ok { color: var(--green); } #console .err { color: var(--red); white-space: pre-wrap; }
   #console .info { color: var(--muted); }
+
+  /* Paper trading ticket + desk/journal panels (simulated only) */
+  .qt { position: fixed; z-index: 900; left: 70px; top: 230px; width: 250px; background: rgba(26,27,32,.96);
+        border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px #0008; font-size: 12px; user-select: none; }
+  .qt-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: move; border-bottom: 1px solid var(--border); }
+  .qt-head b { color: #fff; }
+  .qt-sim { margin-left: auto; color: var(--green); font-size: 11px; }
+  .qt-min { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 2px; }
+  .qt.collapsed .qt-body, .qt.collapsed .qt-pos { display: none; }
+  .qt-body { display: grid; grid-template-columns: 1fr 64px 1fr; gap: 6px; padding: 7px 8px 4px; }
+  .qt-sell, .qt-buy { border: 0; border-radius: 6px; padding: 5px 4px; font: 600 14px/1.15 inherit; cursor: pointer; color: #fff; }
+  .qt-sell { background: #6b2226; } .qt-sell:hover { background: #8a2a30; }
+  .qt-buy { background: #1d5a4c; } .qt-buy:hover { background: #237060; }
+  .qt-sell small, .qt-buy small { display: block; font-size: 11px; font-weight: 400; opacity: .85; }
+  .qt-qty { width: 100%; text-align: center; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+            border-radius: 6px; font: 600 13px inherit; }
+  .qt-pos { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 8px 7px; min-height: 22px; }
+  .qt-pos .pd-btn { margin-left: auto; }
+  .pd { font-size: 12px; }
+  .pd h4 { margin: 12px 10px 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .pd-pad { padding: 6px 10px; }
+  .pd-note { margin: 8px 10px; padding: 6px 8px; border-left: 3px solid var(--green); background: rgba(38,166,154,.1); }
+  .pd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 10px; }
+  .pd-grid > div { border: 1px solid rgba(128,128,128,.25); border-radius: 6px; padding: 6px 8px; }
+  .pd-grid span { display: block; opacity: .7; font-size: 11px; } .pd-grid b { font-variant-numeric: tabular-nums; }
+  .pd-table { width: calc(100% - 20px); margin: 0 10px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .pd-table th, .pd-table td { text-align: left; padding: 4px 4px; border-bottom: 1px solid rgba(128,128,128,.2); vertical-align: top; }
+  .pd-table th { opacity: .7; font-weight: 500; font-size: 11px; }
+  .pd-table a { color: inherit; font-weight: 600; text-decoration: none; } .pd-table a:hover { text-decoration: underline; }
+  .pd-up { color: var(--green); } .pd-down { color: var(--red); } .pd-muted { opacity: .65; font-size: 11px; }
+  .pd-btn { background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.4); border-radius: 4px;
+            padding: 2px 8px; font: inherit; cursor: pointer; }
+  .pd-btn:hover { border-color: var(--blue); } .pd-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .pd-danger:hover { border-color: var(--red); color: var(--red); }
+  .pd-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .pd-spacer { flex: 1; }
+  .pd-input { background: rgba(0,0,0,.25); color: inherit; border: 1px solid rgba(128,128,128,.35); border-radius: 4px;
+              padding: 4px 6px; font: inherit; width: 100%; box-sizing: border-box; }
+  .pd-row .pd-input { width: auto; flex: 1; } label .pd-input { width: 110px; }
+  .pd-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 10px; padding: 8px; border: 1px solid rgba(128,128,128,.3); border-radius: 6px; }
+  .pd-entry { margin: 6px 10px; padding: 7px 8px; border: 1px solid rgba(128,128,128,.25); border-radius: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .pd-notes { white-space: pre-wrap; } .pd-star { color: #f0b90b; }
+  .pd-tags span { background: rgba(41,98,255,.18); border-radius: 10px; padding: 0 6px; margin-right: 3px; }
 </style>
 </head>
 <body>
@@ -139,6 +181,19 @@
   </div>
 
   <div id="chart"></div>
+
+  <div id="qt" class="qt" role="group" aria-label="Paper trading ticket (simulated)">
+    <div class="qt-head" id="qtHead" title="Drag to move">
+      <span>Paper Trading · <b id="qtSym">—</b></span><span class="qt-sim">● Simulated</span>
+      <button class="qt-min" id="qtMin" type="button" title="Collapse" aria-label="Collapse the paper ticket">–</button>
+    </div>
+    <div class="qt-body">
+      <button class="qt-sell" type="button" data-side="SELL" title="Simulated market sell at the last price">Sell<small id="qtSellPx">Market</small></button>
+      <input id="qtQty" class="qt-qty" type="number" min="0" step="any" value="1" aria-label="Quantity">
+      <button class="qt-buy" type="button" data-side="BUY" title="Simulated market buy at the last price">Buy<small id="qtBuyPx">Market</small></button>
+    </div>
+    <div class="qt-pos" id="qtPos"><span class="pd-muted">Flat</span></div>
+  </div>
 
   <section id="pine" class="closed" aria-label="Pine Editor">
     <div class="resizer" id="resizer" title="Drag to resize"></div>
@@ -231,17 +286,319 @@ class YahooProvider extends ServerProvider {
 }
 
 // ── Boot the chart workspace ────────────────────────────────────────────
-let VelaWorkspace, BinanceProvider, PineEngine;
+let VelaWorkspace, BinanceProvider, PineEngine, velaPlugin;
 try {
-  [{ VelaWorkspace }, { BinanceProvider }, { PineEngine }] = await Promise.all([
+  [{ VelaWorkspace }, { BinanceProvider }, { PineEngine }, velaPlugin] = await Promise.all([
     import('@luxalgo/vela/workspace'),
     import('@luxalgo/vela/providers/binance'),
     import('@luxalgo/vela-pinets'),
+    import('@luxalgo/vela/plugin'),
   ]);
 } catch (err) {
   $('chart').innerHTML = `<div class="boot-error">Could not load the charting library from cdn.jsdelivr.net: ${esc(err.message)}</div>`;
   throw err;
 }
+
+// ── Paper trading desk + journal (simulated; never sent to Fyers or any broker) ──
+// Latest close per bare ticker, recorded as the chart's own providers deliver bars.
+const lastPrices = new Map();
+const bareOf = (s) => String(s || '').split(':').pop().toUpperCase();
+function noteBar(ticker, bar) {
+  const price = bar && Number(bar.close), time = bar && Number(bar.time);
+  if (!Number.isFinite(price) || price <= 0) return;
+  const key = bareOf(ticker), prev = lastPrices.get(key);
+  if (!prev || !Number.isFinite(time) || time >= prev.time) lastPrices.set(key, { price, time: Number.isFinite(time) ? time : 0, at: Date.now() });
+}
+function trackPrices(provider) {
+  const getBars = provider.getBars && provider.getBars.bind(provider);
+  if (getBars) provider.getBars = async (ticker, timeframe, range) => {
+    const bars = await getBars(ticker, timeframe, range);
+    if (Array.isArray(bars) && bars.length) noteBar(ticker, bars[bars.length - 1]);
+    return bars;
+  };
+  const subscribe = provider.subscribe && provider.subscribe.bind(provider);
+  if (subscribe) provider.subscribe = (ticker, timeframe, onBar, opts) =>
+    subscribe(ticker, timeframe, (bar) => { noteBar(ticker, bar); onBar(bar); }, opts);
+  return provider;
+}
+const lastPriceOf = (symbol) => { const r = lastPrices.get(bareOf(symbol)); return r ? r.price : null; };
+const SERVER_FEED = { NSE: 'fyers', BSE: 'fyers', FX: 'fx', INDEX: 'fx', NYMEX: 'fx', COMEX: 'fx', ICE: 'fx' };
+
+const desk = { data: null, bodies: {}, note: null, marked: new Map() };
+const fmtNum = (v, d = 2) => (v == null || !Number.isFinite(+v)) ? '—'
+  : (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pxDigits = (p) => (p >= 100 ? 2 : p >= 1 ? 4 : 6);
+const fmtPx = (p) => fmtNum(p, pxDigits(Math.abs(+p || 0)));
+const fmtQty = (q) => (+q).toLocaleString('en-IN', { maximumFractionDigits: 6 });
+const sgnCls = (v) => (v > 0 ? 'pd-up' : v < 0 ? 'pd-down' : '');
+const sgnTxt = (v, d = 2) => (v == null || !Number.isFinite(+v)) ? '—' : `${v > 0 ? '+' : ''}${fmtNum(v, d)}`;
+const when = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
+const EMOTIONS = ['', 'calm', 'confident', 'fearful', 'greedy', 'impatient', 'revenge', 'fomo', 'bored'];
+
+const deskKey = (s) => { const sym = String(s || '').toUpperCase(); return /^FYERS(_NSE)?:/.test(sym) ? `NSE:${bareOf(sym)}` : sym; };
+function deskSymbol() { return deskKey(ws && ws.chart.market.symbol); }
+async function deskApi(path, method = 'GET', body) {
+  const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {},
+                                  body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  return data;
+}
+const deskToast = (msg, kind = 'info') => (ws ? ws.toast(msg, kind) : logLine(msg, kind === 'error' ? 'err' : 'info'));
+
+async function deskRefresh() {
+  try { desk.data = await deskApi('/api/paper-desk'); renderDesk(); } catch (e) { deskToast(`Paper desk: ${e.message}`, 'error'); }
+}
+async function deskOrder(payload) {
+  try {
+    const res = await deskApi('/api/paper-desk/orders', 'POST', { price: lastPriceOf(payload.symbol), ...payload });
+    desk.data = res;
+    const f = res.fill;
+    deskToast(`Paper ${f.side} ${fmtQty(f.qty)} ${f.symbol} @ ${fmtPx(f.price)}${f.price_source === 'chart' ? ' (chart price)' : ''}`, 'success');
+    renderDesk();
+  } catch (e) { deskToast(`Paper order rejected: ${e.message}`, 'error'); }
+}
+
+// Mark open positions: the chart's own latest price, else one cached server quote a minute.
+async function markToMarket() {
+  if (!desk.data) return;
+  for (const p of desk.data.positions) {
+    const prefix = p.symbol.split(':')[0], feed = SERVER_FEED[prefix];
+    const fresh = lastPrices.get(bareOf(p.symbol));
+    if (!feed || (fresh && Date.now() - fresh.at < 60000) || Date.now() - (desk.marked.get(p.symbol) || 0) < 60000) continue;
+    desk.marked.set(p.symbol, Date.now());
+    try {
+      const bars = await deskApi(`/api/chart/bars?provider=${feed}&ticker=${encodeURIComponent(p.symbol)}&tf=1&limit=1`);
+      if (bars.length) noteBar(p.symbol, bars[bars.length - 1]);
+    } catch { /* the position shows its average until a price arrives */ }
+  }
+  renderQuick(); renderPaper(); repaintPositions();
+}
+function openPnl(p) {
+  const last = lastPriceOf(p.symbol);
+  return last == null ? null : (last - p.avg_price) * p.qty;
+}
+
+// Quick-trade ticket floating over the chart.
+function renderQuick() {
+  if (!ws) return;
+  const sym = deskSymbol(), last = lastPriceOf(sym);
+  $('qtSym').textContent = bareOf(sym) || '—';
+  $('qtSellPx').textContent = last != null ? fmtPx(last) : 'Market';
+  $('qtBuyPx').textContent = last != null ? fmtPx(last) : 'Market';
+  const pos = desk.data && desk.data.positions.find((p) => p.symbol === sym);
+  const html = !pos ? '<span class="pd-muted">Flat</span>'
+    : `<span class="${pos.qty > 0 ? 'pd-up' : 'pd-down'}">${pos.side} ${fmtQty(Math.abs(pos.qty))}</span>
+    <span class="pd-muted">@ ${fmtPx(pos.avg_price)}</span> <span id="qtPnl"></span>
+    <button class="pd-btn" data-close="${esc(pos.symbol)}" title="Close this paper position at market">Close</button>`;
+  // Rebuild only when the position changes; a rebuild on every tick would replace the Close button mid-click.
+  if ($('qtPos').dataset.html !== html) { $('qtPos').innerHTML = html; $('qtPos').dataset.html = html; }
+  if (pos) { const pnl = openPnl(pos); $('qtPnl').textContent = sgnTxt(pnl); $('qtPnl').className = sgnCls(pnl); }
+}
+
+function renderPaper() {
+  const body = desk.bodies.paper; if (!body || typingIn(body)) return;
+  const d = desk.data;
+  if (!d) { body.innerHTML = '<div class="pd-muted pd-pad">Loading paper account…</div>'; return; }
+  const inrOpen = d.positions.filter((p) => p.currency === 'INR').reduce((s, p) => s + (openPnl(p) || 0), 0);
+  body.innerHTML = `
+    <div class="pd-note">Simulated account · orders never reach Fyers or any broker.</div>
+    <div class="pd-grid">
+      <div><span>Starting capital</span><b>₹${fmtNum(d.account.starting_capital, 0)}</b></div>
+      <div><span>Balance (NSE/BSE)</span><b>₹${fmtNum(d.stats.balance_inr)}</b></div>
+      <div><span>Realized (NSE/BSE)</span><b class="${sgnCls(d.stats.realized_inr)}">₹${sgnTxt(d.stats.realized_inr)}</b></div>
+      <div><span>Open P&amp;L (NSE/BSE)</span><b class="${sgnCls(inrOpen)}">₹${sgnTxt(inrOpen)}</b></div>
+    </div>
+    <h4>Positions <span class="pd-muted">${d.positions.length}</span></h4>
+    ${d.positions.length ? `<table class="pd-table"><thead><tr><th>Symbol</th><th>Qty</th><th>Avg</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody>
+      ${d.positions.map((p) => { const pnl = openPnl(p); return `<tr>
+        <td><a href="#" data-open="${esc(p.symbol)}">${esc(bareOf(p.symbol))}</a><div class="pd-muted">${esc(p.symbol.split(':')[0])}</div></td>
+        <td class="${p.qty > 0 ? 'pd-up' : 'pd-down'}">${p.qty > 0 ? '' : '−'}${fmtQty(Math.abs(p.qty))}</td>
+        <td>${fmtPx(p.avg_price)}</td><td>${fmtPx(lastPriceOf(p.symbol))}</td>
+        <td class="${sgnCls(pnl)}">${sgnTxt(pnl)}</td>
+        <td><button class="pd-btn" data-close="${esc(p.symbol)}">Close</button></td></tr>`; }).join('')}
+      </tbody></table>` : '<div class="pd-muted pd-pad">No open positions. Use the Buy / Sell ticket on the chart.</div>'}
+    <h4>Recent fills</h4>
+    ${d.fills.length ? `<table class="pd-table"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th></tr></thead><tbody>
+      ${d.fills.slice(0, 50).map((f) => `<tr><td class="pd-muted">${when(f.time)}</td><td>${esc(bareOf(f.symbol))}</td>
+        <td class="${f.side === 'BUY' ? 'pd-up' : 'pd-down'}">${f.side}</td><td>${fmtQty(f.qty)}</td>
+        <td title="${f.price_source === 'chart' ? 'Filled at the chart\'s last price (server feed unavailable)' : 'Filled at the server feed\'s last price'}">${fmtPx(f.price)}${f.price_source === 'chart' ? '*' : ''}</td></tr>`).join('')}
+      </tbody></table>${d.fills.slice(0, 50).some((f) => f.price_source === 'chart') ? '<div class="pd-muted pd-pad">* filled at the chart\'s last price because the server feed was unavailable.</div>' : ''}` : '<div class="pd-muted pd-pad">No fills yet.</div>'}
+    <div class="pd-row pd-pad">
+      <label class="pd-muted">Capital ₹ <input id="pdCapital" class="pd-input" type="number" min="1" step="1000" value="${esc(d.account.starting_capital)}"></label>
+      <button class="pd-btn pd-danger" data-reset>Reset account</button>
+    </div>
+    <div class="pd-muted pd-pad">P&amp;L outside NSE/BSE is in each symbol's own quote currency and is not converted.</div>`;
+}
+
+function journalForm(entry = {}, tradeId = null, symbol = '') {
+  const opt = (v) => `<option value="${v}" ${entry.emotion === v ? 'selected' : ''}>${v || '— emotion —'}</option>`;
+  return `<form class="pd-form" data-journal-form="${entry.id || ''}" data-trade="${tradeId || entry.trade_id || ''}">
+    <input class="pd-input" name="symbol" placeholder="Symbol (e.g. NSE:RELIANCE)" value="${esc(entry.symbol || symbol)}">
+    <input class="pd-input" name="setup" placeholder="Setup / reason for the trade" value="${esc(entry.setup || '')}">
+    <div class="pd-row"><select class="pd-input" name="emotion">${EMOTIONS.map(opt).join('')}</select>
+      <select class="pd-input" name="rating"><option value="">— rating —</option>${[1, 2, 3, 4, 5].map((r) => `<option value="${r}" ${entry.rating === r ? 'selected' : ''}>${'★'.repeat(r)}</option>`).join('')}</select></div>
+    <textarea class="pd-input" name="notes" rows="3" placeholder="What happened?">${esc(entry.notes || '')}</textarea>
+    <input class="pd-input" name="lesson" placeholder="Lesson learned" value="${esc(entry.lesson || '')}">
+    <input class="pd-input" name="tags" placeholder="Tags (comma separated)" value="${esc(entry.tags || '')}">
+    <div class="pd-row"><button class="pd-btn pd-primary" type="submit">${entry.id ? 'Save changes' : 'Add to journal'}</button>
+      <button class="pd-btn" type="button" data-cancel-note>Cancel</button></div></form>`;
+}
+
+function renderJournal() {
+  const body = desk.bodies.journal; if (!body || typingIn(body)) return;
+  const d = desk.data;
+  if (!d) { body.innerHTML = '<div class="pd-muted pd-pad">Loading journal…</div>'; return; }
+  const s = d.stats, notesByTrade = new Map();
+  for (const e of d.journal) if (e.trade_id) notesByTrade.set(e.trade_id, (notesByTrade.get(e.trade_id) || 0) + 1);
+  const n = desk.note;
+  body.innerHTML = `
+    <div class="pd-grid">
+      <div><span>Closed trades</span><b>${s.trades}</b></div>
+      <div><span>Win rate</span><b>${s.win_rate == null ? '—' : `${s.win_rate}%`}</b></div>
+      <div><span>Avg win / loss</span><b><span class="pd-up">${s.avg_win_pct == null ? '—' : `${s.avg_win_pct}%`}</span> / <span class="pd-down">${s.avg_loss_pct == null ? '—' : `${s.avg_loss_pct}%`}</span></b></div>
+      <div><span>Realized (NSE/BSE)</span><b class="${sgnCls(s.realized_inr)}">₹${sgnTxt(s.realized_inr)}</b></div>
+    </div>
+    ${n ? journalForm(n.entry, n.tradeId, n.symbol) : `<div class="pd-row pd-pad"><button class="pd-btn pd-primary" data-new-note>+ New journal entry</button></div>`}
+    <h4>Closed trades</h4>
+    ${d.trades.length ? `<table class="pd-table"><thead><tr><th>Closed</th><th>Trade</th><th>P&amp;L</th><th></th></tr></thead><tbody>
+      ${d.trades.slice(0, 100).map((t) => `<tr><td class="pd-muted">${when(t.closed_at)}</td>
+        <td><a href="#" data-open="${esc(t.symbol)}">${esc(bareOf(t.symbol))}</a> <span class="${t.side === 'LONG' ? 'pd-up' : 'pd-down'}">${t.side}</span> ${fmtQty(t.qty)}
+          <div class="pd-muted">${fmtPx(t.entry_price)} → ${fmtPx(t.exit_price)}</div></td>
+        <td class="${sgnCls(t.pnl)}">${sgnTxt(t.pnl)}<div class="pd-muted">${sgnTxt(t.pnl_pct)}%</div></td>
+        <td><button class="pd-btn" data-note-trade="${t.id}" data-symbol="${esc(t.symbol)}" title="Write a journal note for this trade">📝${notesByTrade.get(t.id) ? ` ${notesByTrade.get(t.id)}` : ''}</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="pd-muted pd-pad">Closed paper trades appear here.</div>'}
+    <h4>Journal <span class="pd-muted">${d.journal.length}</span></h4>
+    ${d.journal.map((e) => `<div class="pd-entry">
+      <div class="pd-row"><b>${esc(e.symbol ? bareOf(e.symbol) : 'General')}</b>${e.trade_id ? ` <span class="pd-muted">trade #${e.trade_id}</span>` : ''}
+        <span class="pd-muted">${when(e.created_at)}</span>${e.rating ? ` <span class="pd-star">${'★'.repeat(e.rating)}</span>` : ''}
+        <span class="pd-spacer"></span><button class="pd-btn" data-edit-note="${e.id}">Edit</button><button class="pd-btn pd-danger" data-del-note="${e.id}">Delete</button></div>
+      ${e.setup ? `<div><span class="pd-muted">Setup:</span> ${esc(e.setup)}</div>` : ''}
+      ${e.emotion ? `<div><span class="pd-muted">Emotion:</span> ${esc(e.emotion)}</div>` : ''}
+      ${e.notes ? `<div class="pd-notes">${esc(e.notes)}</div>` : ''}
+      ${e.lesson ? `<div><span class="pd-muted">Lesson:</span> ${esc(e.lesson)}</div>` : ''}
+      ${e.tags ? `<div class="pd-tags">${e.tags.split(',').map((t) => t.trim()).filter(Boolean).map((t) => `<span>#${esc(t)}</span>`).join(' ')}</div>` : ''}
+    </div>`).join('') || '<div class="pd-muted pd-pad">No journal entries yet.</div>'}`;
+}
+function renderDesk() { renderQuick(); renderPaper(); renderJournal(); repaintPositions(); }
+// Leave a panel alone while the user is typing in it (a timed refresh would wipe the input).
+const typingIn = (body) => body && body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+
+async function onDeskClick(e) {
+  const t = e.target;
+  const open = t.closest('[data-open]');
+  if (open) { e.preventDefault(); ws.chart.setMarket({ symbol: open.dataset.open }); return; }
+  const close = t.closest('[data-close]');
+  if (close) { deskOrder({ symbol: close.dataset.close, close: true }); return; }
+  if (t.closest('[data-reset]')) {
+    const capital = Number($('pdCapital') && $('pdCapital').value);
+    if (!confirm('Reset the paper account? All paper fills and positions are deleted; journal entries are kept.')) return;
+    try { desk.data = await deskApi('/api/paper-desk/reset', 'POST', { starting_capital: capital || undefined }); renderDesk(); deskToast('Paper account reset', 'success'); }
+    catch (err) { deskToast(`Reset failed: ${err.message}`, 'error'); }
+    return;
+  }
+  if (t.closest('[data-new-note]')) { desk.note = { entry: {}, tradeId: null, symbol: deskSymbol() }; renderJournal(); return; }
+  const noteTrade = t.closest('[data-note-trade]');
+  if (noteTrade) { desk.note = { entry: {}, tradeId: Number(noteTrade.dataset.noteTrade), symbol: noteTrade.dataset.symbol }; renderJournal(); return; }
+  const edit = t.closest('[data-edit-note]');
+  if (edit) { const entry = desk.data.journal.find((j) => j.id === Number(edit.dataset.editNote)); desk.note = { entry, tradeId: entry.trade_id }; renderJournal(); return; }
+  if (t.closest('[data-cancel-note]')) { desk.note = null; renderJournal(); return; }
+  const del = t.closest('[data-del-note]');
+  if (del && confirm('Delete this journal entry?')) {
+    try { await deskApi(`/api/paper-desk/journal/${del.dataset.delNote}`, 'DELETE'); await deskRefresh(); } catch (err) { deskToast(err.message, 'error'); }
+  }
+}
+async function onDeskSubmit(e) {
+  const form = e.target.closest('[data-journal-form]'); if (!form) return;
+  e.preventDefault();
+  const fd = new FormData(form), id = form.dataset.journalForm, trade = form.dataset.trade;
+  const payload = { symbol: fd.get('symbol').trim(), setup: fd.get('setup'), emotion: fd.get('emotion'),
+                    rating: fd.get('rating') ? Number(fd.get('rating')) : null, notes: fd.get('notes'),
+                    lesson: fd.get('lesson'), tags: fd.get('tags'), trade_id: trade ? Number(trade) : null };
+  try {
+    await deskApi(id ? `/api/paper-desk/journal/${id}` : '/api/paper-desk/journal', id ? 'PUT' : 'POST', payload);
+    desk.note = null; await deskRefresh(); deskToast('Journal saved', 'success');
+  } catch (err) { deskToast(`Journal: ${err.message}`, 'error'); }
+}
+function mountDeskPanel(key, body) {
+  desk.bodies[key] = body;
+  body.classList.add('pd');
+  body.addEventListener('click', onDeskClick);
+  body.addEventListener('submit', onDeskSubmit);
+  renderDesk();
+  return { onOpen() { deskRefresh().then(markToMarket); } };
+}
+velaPlugin.registerIcon('nse-paper', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></svg>');
+velaPlugin.registerIcon('nse-journal', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6M9 11h4"/></svg>');
+velaPlugin.registerSidePanel({ id: 'nse-paper', title: 'Paper trading', icon: 'nse-paper', order: 10, width: 360, resizable: true, maxWidth: 640,
+                               mount: (ctx, body) => mountDeskPanel('paper', body) });
+velaPlugin.registerSidePanel({ id: 'nse-journal', title: 'Trade journal', icon: 'nse-journal', order: 11, width: 380, resizable: true, maxWidth: 640,
+                               mount: (ctx, body) => mountDeskPanel('journal', body) });
+
+// Open paper positions drawn on their chart, like Vela's position lines:
+// a dashed line at the average price with "Long · qty @ price · P&L · ×" (× closes it).
+const posLayers = new Set();
+function paintPositions(layer, args) {
+  const c = layer.canvas; if (!c) return;
+  layer.args = args; layer.hit = null;
+  const { coords, scale, bounds, cursor } = args, g = c.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
+  if (!ws || !desk.data) return;
+  const cell = ws.cells().find((x) => x.host.contains(c));
+  const sym = deskKey(cell ? cell.chart.market.symbol : ws.chart.market.symbol);
+  const pos = desk.data.positions.find((p) => p.symbol === sym); if (!pos) return;
+  const y = Math.round(coords.priceToY(pos.avg_price, scale, bounds)) + 0.5;
+  if (!(y >= bounds.top && y <= bounds.top + bounds.height)) return;
+  g.setTransform(coords.dpr, 0, 0, coords.dpr, 0, 0);
+  const long = pos.qty > 0, col = long ? '#26a69a' : '#ef5350', w = coords.width;
+  g.strokeStyle = col; g.lineWidth = 1; g.setLineDash([4, 4]);
+  g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]);
+  const pnl = openPnl(pos), inr = pos.currency === 'INR' ? '₹' : '';
+  const parts = [
+    { t: long ? 'Long' : 'Short', bg: col, fg: '#fff', bold: true },
+    { t: `${fmtQty(Math.abs(pos.qty))} @ ${fmtPx(pos.avg_price)}`, fg: '#e6e8ee' },
+    { t: pnl == null ? '—' : `${pnl < 0 ? '−' : pnl > 0 ? '+' : ''}${inr}${fmtNum(Math.abs(pnl))}`, fg: pnl > 0 ? '#26a69a' : pnl < 0 ? '#ef5350' : '#e6e8ee' },
+    { t: '×', fg: '#e6e8ee', close: true }];
+  g.font = '600 12px system-ui, sans-serif'; g.textBaseline = 'middle';
+  const padX = 8, h = 22, widths = parts.map((p) => g.measureText(p.t).width + padX * 2);
+  const total = widths.reduce((a, b) => a + b, 0);
+  let x = Math.max(4, w - total - 16); const top = Math.round(y - h / 2);
+  g.fillStyle = '#16181d'; g.fillRect(x, top, total, h);
+  parts.forEach((p, i) => {
+    const pw = widths[i];
+    const hover = p.close && cursor && cursor.x >= x && cursor.x <= x + pw && cursor.y >= top && cursor.y <= top + h;
+    if (p.bg || hover) { g.fillStyle = p.bg || 'rgba(239,83,80,.35)'; g.fillRect(x, top, pw, h); }
+    if (i) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x, top + 4, 1, h - 8); }
+    g.font = `${p.bold ? 700 : 600} 12px system-ui, sans-serif`; g.fillStyle = p.fg;
+    g.fillText(p.t, x + padX, top + h / 2 + 0.5);
+    if (p.close) layer.hit = { x, y: top, w: pw, h, symbol: pos.symbol };
+    x += pw;
+  });
+  g.strokeStyle = col; g.lineWidth = 1; g.strokeRect(x - total + 0.5, top + 0.5, total - 1, h - 1);
+}
+const repaintPositions = () => posLayers.forEach((l) => { if (l.args) paintPositions(l, l.args); });
+velaPlugin.registerRendererLayer({ id: 'nse-paper-positions', placement: 'top', repaintOnCursor: true,
+  create() {
+    const layer = { canvas: null, args: null, hit: null };
+    posLayers.add(layer);
+    return {
+      mount(canvas) { layer.canvas = canvas; },
+      render(args) { paintPositions(layer, args); },
+      destroy() { posLayers.delete(layer); },
+    };
+  } });
+// The layer canvas ignores the pointer, so the × is hit-tested here, before the chart sees the click.
+document.addEventListener('pointerdown', (e) => {
+  for (const l of posLayers) {
+    if (!l.hit || !l.canvas) continue;
+    const r = l.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (x >= l.hit.x && x <= l.hit.x + l.hit.w && y >= l.hit.y && y <= l.hit.y + l.hit.h) {
+      e.preventDefault(); e.stopPropagation();
+      deskOrder({ symbol: l.hit.symbol, close: true });
+      return;
+    }
+  }
+}, true);
 
 // The status line estimates decimals from price magnitude, so use the symbol's tick size
 // in a single-chart layout. Formatters don't say
@@ -287,9 +644,9 @@ ws = new VelaWorkspace('#chart', {
   live: true,
   persist: 'nse-bot-charts',
   providers: {
-    fyers: () => new ServerProvider('fyers'),
-    fx: () => new YahooProvider('fx'),
-    binance: () => new BinanceProvider(),
+    fyers: () => trackPrices(new ServerProvider('fyers')),
+    fx: () => trackPrices(new YahooProvider('fx')),
+    binance: () => trackPrices(new BinanceProvider()),
   },
   engines: { pine: () => new PineEngine() },
   indicators: async () => {
@@ -306,6 +663,63 @@ ws.cells().forEach(watchCell);
 ws.on('cell:created', (e) => watchCell(ws.cell(typeof e === 'string' ? e : (e && (e.id || e.cellId)))));
 ws.on('cell:active', refreshPrecision);
 refreshPrecision();
+
+// ── Paper ticket wiring ────────────────────────────────────────────────
+const QT_KEY = 'nse-bot-paper-ticket';
+(function setupTicket() {
+  const qt = $('qt');
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(QT_KEY) || '{}') || {}; } catch { saved = {}; }
+  const place = (left, top) => {
+    const maxL = window.innerWidth - qt.offsetWidth - 4, maxT = window.innerHeight - 40;
+    qt.style.left = `${Math.max(4, Math.min(maxL, left))}px`;
+    qt.style.top = `${Math.max(4, Math.min(maxT, top))}px`;
+  };
+  const persist = (patch) => { saved = { ...saved, ...patch }; localStorage.setItem(QT_KEY, JSON.stringify(saved)); };
+  if (Number.isFinite(saved.left) && Number.isFinite(saved.top)) place(saved.left, saved.top);
+  if (saved.collapsed) qt.classList.add('collapsed');
+  if (saved.qty) $('qtQty').value = saved.qty;
+
+  $('qtHead').addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, left: qt.offsetLeft, top: qt.offsetTop };
+    const move = (ev) => place(start.left + ev.clientX - start.x, start.top + ev.clientY - start.y);
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      persist({ left: qt.offsetLeft, top: qt.offsetTop });
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  });
+  $('qtMin').addEventListener('click', () => {
+    qt.classList.toggle('collapsed');
+    $('qtMin').textContent = qt.classList.contains('collapsed') ? '+' : '–';
+    persist({ collapsed: qt.classList.contains('collapsed') });
+  });
+  if (qt.classList.contains('collapsed')) $('qtMin').textContent = '+';
+  $('qtQty').addEventListener('change', () => persist({ qty: $('qtQty').value }));
+  qt.addEventListener('click', (e) => {
+    const side = e.target.closest('[data-side]');
+    if (side) {
+      const qty = Number($('qtQty').value);
+      if (!(qty > 0)) { deskToast('Enter a quantity above zero.', 'error'); $('qtQty').focus(); return; }
+      deskOrder({ symbol: deskSymbol(), side: side.dataset.side, qty });
+      return;
+    }
+    const close = e.target.closest('[data-close]');
+    if (close) deskOrder({ symbol: close.dataset.close, close: true });
+  });
+  // The chart turns typed letters into symbol search; keep keys typed in the ticket and panels here.
+  for (const type of ['keydown', 'keyup', 'keypress']) {
+    window.addEventListener(type, (e) => {
+      if (e.target instanceof Element && e.target.closest('#qt, .pd')) e.stopImmediatePropagation();
+    }, true);
+  }
+  setInterval(renderQuick, 1000);
+  setInterval(() => { if (!document.hidden) markToMarket(); }, 30000);
+  ws.on('cell:active', renderQuick);
+  deskRefresh().then(markToMarket);
+})();
 
 const params = new URLSearchParams(location.search);
 if (params.get('symbol') || params.get('tf')) {

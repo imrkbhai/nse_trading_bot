@@ -199,12 +199,13 @@ def main():
     # Market context (PCR / max pain / FII-DII / regime) shared by the dashboard and
     # the scanner's regime filter (India VIX).
     from fno.option_chain import OptionChainService
-    from market.context import MarketContextService
+    from market.context import FiiDiiStore, MarketContextService
     chain_service = OptionChainService(india_market.client.fyers.optionchain)
     market_context = MarketContextService(
         chain_service=lambda: chain_service, client=lambda: india_market.client,
         regime_cfg={"adx_trend": cfg.REGIME_ADX_TREND, "adx_range": cfg.REGIME_ADX_RANGE,
-                    "vix_high": cfg.REGIME_VIX_HIGH})
+                    "vix_high": cfg.REGIME_VIX_HIGH},
+        fii_store=FiiDiiStore(Path(cfg.SIGNAL_DB_PATH).parent / "fii_dii_cash.json"))
 
     def refresh_context():
         from shared_state import state as _st
@@ -283,6 +284,13 @@ def main():
         refresh_context,
         trigger=CronTrigger(minute="*/5", hour="9-15", day_of_week="mon-fri", timezone=IST),
         id="market_context", name="Market context", misfire_grace_time=120, max_instances=1,
+    )
+    # NSE posts the provisional FII/DII cash figures in the evening; download and save them so the
+    # FII/DII page keeps the last report while NSE is unreachable.
+    scheduler.add_job(
+        market_context.fii_dii_report,
+        trigger=CronTrigger(minute="*/15", hour="17-23", day_of_week="mon-fri", timezone=IST),
+        id="fii_dii_download", name="FII/DII cash report", misfire_grace_time=300, max_instances=1,
     )
     # Renew the token after Fyers' 06:30 expiry (every day: weekend logins keep Monday ready), then remind
     # only if that failed.

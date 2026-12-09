@@ -1,7 +1,9 @@
 import base64
 import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -10,7 +12,7 @@ import requests
 
 from dashboard.app import create_app
 from fyers_token_manager import TokenReminder, token_expiry, token_status
-from market.context import MarketContextService, bias, cpr, parse_fii_dii
+from market.context import FiiDiiStore, MarketContextService, bias, cpr, parse_fii_dii
 from shared_state import state
 from storage.signal_store import SignalStore
 from strategies import pine_port, regime
@@ -214,6 +216,28 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(svc.fii_dii_report()["error"], "NSE unavailable (HTTP 503)")
         self.assertEqual(svc.fii_dii_report()["error"], "NSE unavailable (HTTP 503)")
         fetch.assert_called_once_with()
+
+    def test_fii_dii_report_saves_downloads_and_serves_the_last_one_while_nse_is_down(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = FiiDiiStore(Path(tmp) / "fii_dii_cash.json")
+            older = [{"category": "FII", "date": "08-Dec-2026", "buy": 1, "sell": 2, "net": -1}]
+            latest = [{"category": "FII", "date": "09-Dec-2026", "buy": 21051.96, "sell": 17639.73, "net": 3412.23},
+                      {"category": "DII", "date": "09-Dec-2026", "buy": 14969.54, "sell": 15623.98, "net": -654.44}]
+            store.save(older)
+            ok = MarketContextService(lambda: None, lambda: None, fii_fetch=Mock(return_value=latest), fii_store=store)
+            fresh = ok.fii_dii_report()
+            self.assertFalse(fresh["from_saved"])
+            self.assertEqual([r["date"] for r in fresh["history"]], ["09-Dec-2026", "09-Dec-2026", "08-Dec-2026"])
+
+            response = requests.Response()
+            response.status_code = 503
+            down = MarketContextService(lambda: None, lambda: None, fii_store=store,
+                                        fii_fetch=Mock(side_effect=requests.HTTPError("blocked", response=response)))
+            report = down.fii_dii_report()
+            self.assertTrue(report["from_saved"])
+            self.assertEqual({r["category"]: r["net"] for r in report["records"]}, {"FII": 3412.23, "DII": -654.44})
+            self.assertIn("NSE unavailable (HTTP 503)", report["error"])
+            self.assertIsNotNone(report["saved_at"])
 
     def test_nse_gap_is_independent_of_fyers_candles(self):
         gap = {

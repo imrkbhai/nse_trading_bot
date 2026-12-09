@@ -180,7 +180,7 @@ class MarketRouteTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         self.assertIn('<base href="/market-lab/">', html)
         self.assertEqual(html.count('id="gnBar"'), 1)
-        self.assertIn('class="gn-link gn-active" href="/market-lab"', html)
+        self.assertIn('class="gn-menu-item gn-active" role="menuitem" href="/market-lab"', html)
         self.assertLess(html.index('id="gnBar"'), html.index('id="smart-host"'))
         self.assertIn("fetch('/api/health'", html)      # the nav's status call is not rewritten to the upstream API
         self.assertIn("/market-lab/smart.html", html)
@@ -268,6 +268,7 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(picks.status_code, 200)
         self.assertIn(b"Top 10 Intraday Candidates", picks.data)
         self.assertIn(b"Long setups \xc2\xb7 score \xe2\x89\xa580", picks.data)
+        self.assertIn(b'class="gn-menu-item gn-active" role="menuitem" href="/picks"', picks.data)
         market = self.client.get("/market").get_data(as_text=True)
         self.assertNotIn("Top 10 Intraday Candidates", market)
         snapshot = {
