@@ -167,9 +167,7 @@ function tradesTable(rows) {
     ${rows.map(t => {
       const out = t.status === 'OPEN' ? (t.outcome || 'OPEN') : (t.outcome || t.status);
       const chartSymbol = t.symbol && t.symbol.includes(':') ? t.symbol : 'NSE:' + t.symbol;
-      const chartUrl = /^NSE:/i.test(chartSymbol)
-        ? `/chart?symbol=${encodeURIComponent(chartSymbol)}`
-        : `/wickline/#s=${encodeURIComponent(chartSymbol)}&tf=15`;
+      const chartUrl = `/chart?symbol=${encodeURIComponent(chartSymbol)}&tf=15`;
       return `<tr class="sd-clickable" onclick="openSignal(${Number(t.id)})" title="Click for chart & details"><td class="muted">${esc((t.time || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(t.source)}</td>
         <td><a class="link-light" onclick="event.stopPropagation()" href="${chartUrl}">${esc(t.symbol)}</a></td>
         <td class="${t.side === 'BUY' ? 'pos' : 'neg'}">${esc(t.signal_type || t.side)}</td>

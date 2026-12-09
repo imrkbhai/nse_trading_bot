@@ -93,10 +93,9 @@ class KronosRouteTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/forecast/kronos?tf=2").status_code, 400)
 
     def test_bar_on_supported_pages_but_not_fno(self):
-        for page, default in (("/", "RELIANCE"), ("/forex", "XAUUSD")):
-            html = self.client.get(page).get_data(as_text=True)
-            self.assertIn('id="kronosBar"', html, page)
-            self.assertIn(default, html, page)
+        html = self.client.get("/forex").get_data(as_text=True)
+        self.assertIn('id="kronosBar"', html)
+        self.assertIn("XAUUSD", html)
         fno = self.client.get("/fno").get_data(as_text=True)
         self.assertNotIn('id="kronosBar"', fno)
 

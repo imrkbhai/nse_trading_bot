@@ -14,7 +14,6 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file
@@ -25,7 +24,6 @@ from market.market_lab_source import (
     market_lab_startup_error,
     start_market_lab_source,
 )
-from wickline_sidecar import WICKLINE_URL, wickline_healthy
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -105,7 +103,8 @@ def _is_loopback(addr) -> bool:
 def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=None, option_chain=None,
                store=None, dashboard_token=None, webhook_secret=None, notifier=None,
                market_context=None, candle_fetch=None, history_fetch=None,
-               openbb_data=None, heatmap=None, picker=None, market_lab=None, data_lab=None) -> Flask:
+               openbb_data=None, heatmap=None, picker=None, market_lab=None, data_lab=None,
+               participant_oi=None) -> Flask:
     """Build the dashboard app.
 
     Market services passed in must already be started; any that are omitted
@@ -126,7 +125,7 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
     services = {"india": india_market, "global": global_market, "chart": chart_data, "chain": option_chain,
                 "context": market_context, "openbb": openbb_data, "heatmap": heatmap, "picker": picker,
-                "market_lab": market_lab, "data_lab": data_lab}
+                "market_lab": market_lab, "data_lab": data_lab, "participant_oi": participant_oi}
     services_lock = threading.RLock()
     market_lab_sector_cache = {}
     market_lab_sector_lock = threading.Lock()
@@ -215,7 +214,8 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
 
     @app.route("/")
     def index():
-        return render_template("index.html")
+        # The header's "NSE BOT" tab is the Terminal; the old Signals home page is no longer shown.
+        return redirect("/terminal")
 
     @app.route("/watchlist")
     def watchlist_page():
@@ -267,6 +267,22 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         except Exception as exc:
             logger.exception("NSE FII/DII report unavailable")
             return jsonify({"error": f"NSE FII/DII report unavailable: {exc}"}), 502
+
+    @app.route("/api/market/fii-dii/participants")
+    def api_market_fii_dii_participants():
+        from market.nse_participants import MAX_DAYS, ParticipantOIService
+
+        try:
+            days = int(request.args.get("days", "20"))
+        except ValueError:
+            return jsonify({"error": f"days must be an integer from 1 to {MAX_DAYS}."}), 400
+        try:
+            return jsonify(_service("participant_oi", ParticipantOIService).history(days))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            logger.exception("NSE participant-wise open interest unavailable")
+            return jsonify({"error": f"NSE participant-wise open interest unavailable: {exc}"}), 502
 
     @app.route("/data-lab")
     def data_lab_page():
@@ -435,6 +451,11 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
             r"\1/market-lab/\2.html",
             page,
         )
+        if filename == "index.html":
+            # Added after the URL rewrites so the nav keeps calling the dashboard's own /api/health.
+            # Embedded sections live in shadow roots, so only the top-level page gets the shared nav.
+            nav = render_template("_nav.html")
+            page = re.sub(r"(<body\b[^>]*>)", lambda match: match.group(1) + nav, page, count=1, flags=re.IGNORECASE)
         return Response(page, mimetype="text/html")
 
     @app.route("/api/market-lab/upstream/<path:api_path>")
@@ -642,32 +663,11 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
 
     @app.route("/wickline")
     def wickline_page():
-        if not _is_loopback(request.remote_addr):
-            return "Wickline is available only on the bot computer.", 403
+        # Old bookmarks: Wickline was replaced by the Vela Charts page.
         return redirect("/chart")
 
     @app.route("/chart")
     def chart_page():
-        if _is_loopback(request.remote_addr) and wickline_healthy(require_bot_api=True):
-            target = f"{WICKLINE_URL}/"
-            dashboard_url = request.host_url.rstrip("/")
-            parsed_dashboard_url = urlsplit(dashboard_url)
-            local_hosts = {"localhost", "127.0.0.1", "::1"}
-            query = {}
-            if (parsed_dashboard_url.scheme in {"http", "https"}
-                    and parsed_dashboard_url.hostname in local_hosts):
-                query["dashboard"] = dashboard_url
-            if query:
-                target += "?" + urlencode(query)
-            chart_state = {
-                key: value for key, value in (
-                    ("s", request.args.get("symbol")),
-                    ("tf", request.args.get("tf")),
-                ) if value
-            }
-            if chart_state:
-                target += "#" + urlencode(chart_state)
-            return redirect(target)
         return render_template("chart.html")
 
     @app.route("/pine-chart")

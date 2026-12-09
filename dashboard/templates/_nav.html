@@ -1,27 +1,27 @@
 {#- Shared top navigation + live status strip. Included by every dashboard page. -#}
 {%- set gn_links = [
+  ("/terminal", "📈 NSE BOT", ""),
   ("/market", "Market", "bi-activity"),
   ("/ai-research", "AI Research", "bi-stars"),
   ("/fii-dii", "FII/DII", "bi-bar-chart-line"),
   ("/market-lab", "Market Lab", "bi-stars"),
   ("/data-lab", "Data Lab", "bi-database"),
-  ("/heatmap", "Heatmap", "bi-grid-3x3-gap-fill"),
   ("/picks", "Intraday Picks", "bi-bullseye"),
   ("/fno", "FNO", "bi-graph-up-arrow"),
   ("/performance", "Performance", "bi-trophy"),
   ("/forex", "Forex", "bi-globe2"),
   ("/chart", "Charts", "bi-graph-up"),
-  ("/terminal", "Terminal", "bi-terminal"),
 ] -%}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
 <style>
   .gn-bar { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 12px;
             background: #0b0d12; border-bottom: 1px solid #1e2230; font: 13px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif;
             position: relative; z-index: 1000; }
-  .gn-brand { font-weight: 700; color: #e6edf3; margin-right: 10px; white-space: nowrap; text-decoration: none; }
   .gn-link { color: #8b949e; text-decoration: none; padding: 4px 9px; border-radius: 6px; white-space: nowrap; }
   .gn-link:hover { color: #e6edf3; background: #161b22; }
   .gn-link.gn-active { color: #fff; background: #1f6feb33; box-shadow: inset 0 -2px 0 #388bfd; }
+  /* The brand tab (📈 NSE BOT) keeps the old header-brand look. */
+  .gn-link.gn-text { font-weight: 700; color: #e6edf3; margin-right: 10px; }
   .gn-status { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .gn-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
              background: #161b22; border: 1px solid #262c38; color: #c9d1d9; font-size: 12px; white-space: nowrap; }
@@ -32,12 +32,11 @@
   .gn-bad { border-color: #f8514966; }
   .gn-clock { color: #8b949e; font-variant-numeric: tabular-nums; font-size: 12px; }
   .gn-watch-count { color: #c9d1d9; font-size: 10px; }
-  @media (max-width: 900px) { .gn-link span { display: none; } .gn-status .gn-hide-sm { display: none; } }
+  @media (max-width: 900px) { .gn-link:not(.gn-text) span { display: none; } .gn-status .gn-hide-sm { display: none; } }
 </style>
 <header class="gn-bar" id="gnBar">
-  <a class="gn-brand" href="/">📈 NSE Bot</a>
   {%- for href, label, icon in gn_links %}
-  <a class="gn-link{% if request.path == href or (href == "/chart" and request.path == "/pine-chart") %} gn-active{% endif %}" href="{{ href }}" title="{{ label }}"><i class="bi {{ icon }}"></i> <span>{{ label }}</span></a>
+  <a class="gn-link{% if request.path == href or (href == "/chart" and request.path == "/pine-chart") or (href == "/market" and request.path == "/heatmap") %} gn-active{% endif %}{% if not icon %} gn-text{% endif %}" href="{{ href }}" title="{{ label }}">{% if icon %}<i class="bi {{ icon }}"></i> {% endif %}<span>{{ label }}</span></a>
   {%- endfor %}
   <div class="gn-status">
     <span class="gn-pill" id="gnMarket" title="NSE cash market (holiday-aware)"><span class="gn-dot"></span><b>—</b></span>

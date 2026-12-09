@@ -99,9 +99,7 @@
       const out = s.status === 'OPEN' ? (s.outcome || 'OPEN') : (s.outcome || s.status);
       document.getElementById('sdTag').textContent = `${s.source} · ${out}`;
       const sym = s.symbol && s.symbol.includes(':') ? s.symbol : 'NSE:' + s.symbol;
-      document.getElementById('sdChartLink').href = /^NSE:/i.test(sym)
-        ? '/chart?symbol=' + encodeURIComponent(sym) + '&tf=5'
-        : '/wickline/#s=' + encodeURIComponent(sym) + '&tf=5';
+      document.getElementById('sdChartLink').href = '/chart?symbol=' + encodeURIComponent(sym) + '&tf=5';
       const cells = [
         ['Time', esc((s.time || '').replace('T', ' ').slice(0, 16))], ['Entry', n(s.entry)], ['Target', n(s.target)], ['Stop', n(s.stop_loss)],
         ['Confidence', s.confidence ? n(s.confidence, 0) + '%' : '—'], ['Exit', n(s.exit_price)],

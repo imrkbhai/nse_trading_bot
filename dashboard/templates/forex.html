@@ -128,12 +128,11 @@ let lastSignals = {};
 let activeMarketCategory = 'forex';
 const CHART_TF = '15';
 
-// Live-page ids → chart symbols. The legacy Charts page handles its Fyers, FX and Binance feeds;
-// broader symbols continue to open in Wickline.
+// Live-page ids → chart symbols on the Vela Charts page (Fyers, the Yahoo-backed FX feed, Binance).
 const CHART_SYMBOLS = {
-  XAUUSD: 'FX:XAUUSD', XAGUSD: 'FX:XAGUSD', XPTUSD: 'YAHOO:PL=F',
-  XCUUSD: 'YAHOO:HG=F', USOIL: 'YAHOO:CL=F', UKOIL: 'YAHOO:BZ=F',
-  NATGAS: 'YAHOO:NG=F',
+  XAUUSD: 'FX:XAUUSD', XAGUSD: 'FX:XAGUSD', XPTUSD: 'NYMEX:XPTUSD',
+  XCUUSD: 'COMEX:XCUUSD', USOIL: 'NYMEX:USOIL', UKOIL: 'ICE:UKOIL',
+  NATGAS: 'NYMEX:NATGAS',
   BTCUSDT: 'BINANCE:BTCUSDT', ETHUSDT: 'BINANCE:ETHUSDT', BNBUSDT: 'BINANCE:BNBUSDT',
   SOLUSDT: 'BINANCE:SOLUSDT', XRPUSDT: 'BINANCE:XRPUSDT', ADAUSDT: 'BINANCE:ADAUSDT',
   DOGEUSDT: 'BINANCE:DOGEUSDT', AVAXUSDT: 'BINANCE:AVAXUSDT', DOTUSDT: 'BINANCE:DOTUSDT',
@@ -141,22 +140,16 @@ const CHART_SYMBOLS = {
   EURUSD: 'FX:EURUSD', GBPUSD: 'FX:GBPUSD', USDJPY: 'FX:USDJPY',
   USDCHF: 'FX:USDCHF', AUDUSD: 'FX:AUDUSD', USDCAD: 'FX:USDCAD',
   NZDUSD: 'FX:NZDUSD', EURGBP: 'FX:EURGBP', EURJPY: 'FX:EURJPY',
-  GBPJPY: 'FX:GBPJPY', AUDJPY: 'YAHOO:AUDJPY=X', EURCHF: 'YAHOO:EURCHF=X',
+  GBPJPY: 'FX:GBPJPY', AUDJPY: 'FX:AUDJPY', EURCHF: 'FX:EURCHF',
   USDINR: 'FX:USDINR',
-  DXY: 'FX:DXY', SP500: 'YAHOO:^GSPC', DOW: 'YAHOO:^DJI', NASDAQ: 'YAHOO:^IXIC',
-  FTSE100: 'YAHOO:^FTSE', DAX: 'YAHOO:^GDAXI', CAC40: 'YAHOO:^FCHI',
-  NIKKEI: 'YAHOO:^N225', HANGSENG: 'YAHOO:^HSI', SHANGHAI: 'YAHOO:000001.SS',
-  NIFTY50: 'NSE:NIFTY', SENSEX: 'BSE:SENSEX', ASX200: 'YAHOO:^AXJO', KOSPI: 'YAHOO:^KS11',
+  DXY: 'ICE:DXY', SP500: 'INDEX:SP500', DOW: 'INDEX:DOW', NASDAQ: 'INDEX:NASDAQ',
+  FTSE100: 'INDEX:FTSE100', DAX: 'INDEX:DAX', CAC40: 'INDEX:CAC40',
+  NIKKEI: 'INDEX:NIKKEI', HANGSENG: 'INDEX:HANGSENG', SHANGHAI: 'INDEX:SHANGHAI',
+  NIFTY50: 'NSE:NIFTY', SENSEX: 'BSE:SENSEX', ASX200: 'INDEX:ASX200', KOSPI: 'INDEX:KOSPI',
 };
-const CHART_FX = new Set(['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'EURJPY',
-  'GBPJPY', 'EURGBP', 'USDINR', 'EURINR', 'GBPINR', 'GC1!', 'SI1!', 'XAUUSD', 'XAGUSD', 'DXY']
-  .map(symbol => `FX:${symbol}`));
 const chartPageUrl = (id) => {
   const symbol = CHART_SYMBOLS[id] || `FX:${id}`;
-  const encoded = encodeURIComponent(symbol);
-  return /^(?:NSE|BSE|BINANCE):/i.test(symbol) || CHART_FX.has(symbol.toUpperCase())
-    ? `/chart?symbol=${encoded}&tf=${CHART_TF}`
-    : `/wickline/#s=${encoded}&tf=${CHART_TF}`;
+  return `/chart?symbol=${encodeURIComponent(symbol)}&tf=${CHART_TF}`;
 };
 
 document.addEventListener('click', e => {

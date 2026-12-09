@@ -73,4 +73,7 @@ def test_heatmap_routes():
     client = create_app(india_market=india, heatmap=heat).test_client()
     assert client.get("/api/market/heatmap").get_json()["status"] == "ok"
     page = client.get("/heatmap")
-    assert page.status_code == 200 and b"NSE Heatmap" in page.data and b'href="/heatmap"' in page.data
+    assert page.status_code == 200 and b"NSE Heatmap" in page.data
+    assert b'class="gn-link gn-active" href="/market"' in page.data          # reached from the Market tab
+    assert b'href="/heatmap"' not in client.get("/fii-dii").data             # no longer in the shared header
+    assert b'id="heatmapBtn" title="Open the NSE sector heatmap"' in client.get("/market").data

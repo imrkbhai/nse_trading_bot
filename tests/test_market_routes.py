@@ -1,13 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from dashboard.app import create_app
 from market.chart_data import ChartDataError
 from market.india_market import FyersAuthError
-from wickline_sidecar import WICKLINE_URL
 
 
 class FakeIndia:
@@ -98,7 +96,10 @@ class MarketRouteTests(unittest.TestCase):
         self.assertIn(b"India Market Live", self.client.get("/market").data)
         market_page = self.client.get("/market").data
         self.assertIn(b"Market quotes: NSE website primary; Fyers fallback", market_page)
-        self.assertIn(b"daily NSE/Jugaad history is available in", market_page)
+        self.assertNotIn(b'id="chart"', market_page)                  # chart panel removed
+        self.assertNotIn(b"lightweight-charts", market_page)
+        self.assertIn(b"Click any index or stock to open it in Charts.", market_page)
+        self.assertIn(b"location.href = `/pine-chart?symbol=", market_page)   # Fyers-backed chart, not the Wickline redirect
         forex_page = self.client.get("/forex").data
         self.assertIn(b"XAUUSD", forex_page)
         self.assertNotIn(b"tvChart", forex_page)                  # chart section removed
@@ -178,9 +179,14 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         self.assertIn('<base href="/market-lab/">', html)
+        self.assertEqual(html.count('id="gnBar"'), 1)
+        self.assertIn('class="gn-link gn-active" href="/market-lab"', html)
+        self.assertLess(html.index('id="gnBar"'), html.index('id="smart-host"'))
+        self.assertIn("fetch('/api/health'", html)      # the nav's status call is not rewritten to the upstream API
         self.assertIn("/market-lab/smart.html", html)
         smart = self.client.get("/market-lab/smart.html").get_data(as_text=True)
         self.assertIn("Smart Money", smart)
+        self.assertNotIn('id="gnBar"', smart)
         self.assertIn("/api/market-lab/upstream/sm/live", smart)
         sector = self.client.get("/market-lab/sector.html").get_data(as_text=True)
         self.assertIn("/api/market-lab/upstream/status", sector)
@@ -293,29 +299,18 @@ class ChartRouteTests(unittest.TestCase):
 
     def test_legacy_pine_chart_page_loads_pinned_libraries(self):
         html = self.client.get("/pine-chart").get_data(as_text=True)
-        self.assertIn("@luxalgo/vela@0.9.3", html)
+        self.assertIn("@luxalgo/vela@0.11.2", html)
+        self.assertIn("@luxalgo/vela-ui@0.4.7/dist/theme.js", html)
         self.assertIn("pinets@0.13.1", html)
         self.assertIn('id="code"', html)
 
-    def test_chart_opens_wickline_and_keeps_legacy_page_as_fallback(self):
-        with patch("dashboard.app.wickline_healthy", return_value=True) as healthy:
-            response = self.client.get("/chart?symbol=NSE%3ARELIANCE&tf=15")
-        healthy.assert_called_once_with(require_bot_api=True)
-        self.assertEqual(response.status_code, 302)
-        destination = urlsplit(response.headers["Location"])
-        self.assertEqual(f"{destination.scheme}://{destination.netloc}", WICKLINE_URL)
-        self.assertEqual(parse_qs(destination.query)["dashboard"], ["http://localhost"])
-        self.assertEqual(parse_qs(destination.fragment), {"s": ["NSE:RELIANCE"], "tf": ["15"]})
-
-        with patch("dashboard.app.wickline_healthy", return_value=False):
-            fallback = self.client.get("/chart")
-        self.assertEqual(fallback.status_code, 200)
-        self.assertIn('id="code"', fallback.get_data(as_text=True))
-
-    def test_wickline_route_is_an_alias_for_charts_and_remains_local_only(self):
-        self.assertEqual(self.client.get("/wickline").headers["Location"], "/chart")
-        remote = self.client.get("/wickline", environ_base={"REMOTE_ADDR": "192.168.1.50"})
-        self.assertEqual(remote.status_code, 403)
+    def test_chart_serves_vela_page_and_wickline_redirects_there(self):
+        chart = self.client.get("/chart?symbol=NSE%3ARELIANCE&tf=15")
+        self.assertEqual(chart.status_code, 200)
+        self.assertIn('id="code"', chart.get_data(as_text=True))
+        self.assertNotIn("127.0.0.1:5173", chart.get_data(as_text=True))
+        old_link = self.client.get("/wickline", environ_base={"REMOTE_ADDR": "192.168.1.50"})
+        self.assertEqual(old_link.headers["Location"], "/chart")
 
     def test_data_endpoints_and_error_mapping(self):
         ok = self.client.get("/api/chart/bars?provider=fyers&ticker=NIFTY&tf=5&from=1000&limit=2&to=undefined")
