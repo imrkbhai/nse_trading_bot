@@ -14,6 +14,7 @@ signal_history/
 .bot.lock
 *.log
 data/eod2_data/
+data/qlib_nse/
 *.db
 *.db-shm
 *.db-wal
@@ -26,6 +27,7 @@ data/eod2_data/
 
 # Python environments, caches, and compiled files
 .venv/
+.venv-qlib/
 venv/
 __pycache__/
 .pytest_cache/

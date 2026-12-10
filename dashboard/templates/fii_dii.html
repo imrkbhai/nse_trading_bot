@@ -20,6 +20,7 @@
   .button { background:#1f6feb22; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:7px 11px; cursor:pointer; }
   .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:wait; }
   .button-link { color:var(--blue); text-decoration:none; }
+  a.button { text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
   .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:8px 10px; margin:12px 0; }
   .status.error { color:#ffb4ad; border-color:#f8514966; } .status.ready { color:#7ee787; border-color:#3fb95066; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; }
@@ -59,6 +60,7 @@
       <h1><i class="bi bi-bar-chart-line me-2" style="color:var(--blue)"></i>FII/FPI &amp; DII report</h1>
       <div class="muted">NSE F&amp;O positions by participant (FII, DII, Pro, Client) and provisional cash-market activity.</div>
     </div>
+    <a class="button" href="/ai-research?focus=fno" id="askAiBtn" title="Open AI Research with an NSE F&amp;O positioning brief (uses this page's data)"><i class="bi bi-stars"></i> Ask AI Research for the next-session bias</a>
   </div>
 
   <h2>F&amp;O positions by participant</h2>

@@ -268,6 +268,10 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(picks.status_code, 200)
         self.assertIn(b"Top 10 Intraday Candidates", picks.data)
         self.assertIn(b"Long setups \xc2\xb7 score \xe2\x89\xa580", picks.data)
+        self.assertIn(b"function researchUrl(", picks.data)       # "Research this stock" links to AI Research
+        research = self.client.get("/ai-research").get_data(as_text=True)
+        self.assertIn("prefillFromLink", research)              # ?symbol=… pre-fills the brief, never auto-runs
+        self.assertIn('id="researchBtn"', self.client.get("/chart").get_data(as_text=True))
         self.assertIn(b'class="gn-menu-item gn-active" role="menuitem" href="/picks"', picks.data)
         market = self.client.get("/market").get_data(as_text=True)
         self.assertNotIn("Top 10 Intraday Candidates", market)

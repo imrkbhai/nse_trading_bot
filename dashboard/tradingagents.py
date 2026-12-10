@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -10,6 +11,8 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 _ANALYSIS_TYPES = {
@@ -21,6 +24,9 @@ _ANALYSIS_TYPES = {
     "quant": "Quantitative and technical research: returns, trend, volatility, drawdowns, correlation, and indicators.",
     "portfolio": "Portfolio and risk review: concentration, diversification, downside scenarios, and position sizing context.",
     "thesis": "Thesis review: strongest contrary evidence, downside catalysts, and conditions that would invalidate the thesis.",
+    "fno": ("NSE F&O positioning: load the nse-fno-positioning skill and read its references/latest.md (FII/DII cash "
+            "flows, participant-wise F&O open interest and global cues written by the NSE BOT dashboard) to give a dated, "
+            "sourced next-session bias for NIFTY/BANKNIFTY."),
 }
 _SECRET_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 _MAX_QUESTION_LENGTH = 3000
@@ -41,10 +47,12 @@ class TradingAgentsBusy(TradingAgentsError):
 
 
 class TradingAgentsRunner:
-    def __init__(self, project_root: str | Path):
+    def __init__(self, project_root: str | Path, before_run=None):
         self.project_root = Path(project_root).resolve()
         self.package_root = self.project_root / "third_party" / "tradingagents"
         self.cli_path = self.package_root / "dist" / "cli" / "main.js"
+        # Optional hook run before each CLI call (refreshes the dashboard's skill data); failures don't stop the run.
+        self._before_run = before_run
         self._jobs: dict[str, dict] = {}
         self._lock = threading.RLock()
 
@@ -128,6 +136,11 @@ class TradingAgentsRunner:
         if not node:
             self._update(run_id, status="failed", error="Node.js 22 or later was not found on PATH.")
             return
+        if self._before_run is not None:
+            try:
+                self._before_run()
+            except Exception as exc:
+                logger.warning("TradingAgents pre-run hook failed: %s", exc)
         try:
             result = subprocess.run(
                 [node, str(self.cli_path), "--prompt", prompt, "--json"],

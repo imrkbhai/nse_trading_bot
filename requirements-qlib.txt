@@ -1,0 +1,9 @@
+# Optional Microsoft Qlib research environment. Installed into its own virtual environment
+# (.venv-qlib) so Qlib's heavy dependencies never touch the bot's pandas/numpy:
+#   uv venv .venv-qlib --python 3.12
+#   uv pip install --python .venv-qlib\Scripts\python.exe -r requirements-qlib.txt
+# The dashboard only reads the ranking file this environment writes (db/qlib_rank.json).
+pyqlib==0.9.7
+pandas>=2.2,<2.3
+numpy>=1.26,<2.1
+lightgbm>=4.3

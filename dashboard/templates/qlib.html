@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qlib Ranking · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { max-width:1200px; margin:auto; padding:22px; }
+  h1 { font-size:1.45rem; margin:0; } h2 { font-size:1.1rem; margin:26px 0 4px; }
+  .muted { color:var(--muted); font-size:.84rem; }
+  .heading { display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:space-between; margin-bottom:18px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin:12px 0; }
+  .button { background:#1f6feb22; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:7px 11px; cursor:pointer; font:inherit; }
+  .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:not-allowed; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:8px 10px; margin:12px 0; }
+  .status.error { color:#ffb4ad; border-color:#f8514966; } .status.ready { color:#7ee787; border-color:#3fb95066; }
+  .status.pending { color:#e3b341; border-color:#d2992266; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+  .metric { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; }
+  .metric-label { color:var(--muted); font-size:.74rem; text-transform:uppercase; }
+  .metric-value { font-size:1.2rem; font-weight:700; margin-top:5px; font-variant-numeric:tabular-nums; }
+  .metric-sub { color:var(--muted); font-size:.78rem; }
+  .up { color:var(--green); } .down { color:var(--red); }
+  .table-wrap { overflow:auto; max-height:620px; border:1px solid var(--border); border-radius:7px; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th,td { border-bottom:1px solid #252b33; padding:8px 11px; text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-transform:uppercase; font-size:.7rem; }
+  th:nth-child(2),td:nth-child(2) { text-align:left; }
+  td a { color:var(--blue); text-decoration:none; } td a:hover { text-decoration:underline; }
+  .bar { display:inline-block; height:6px; border-radius:3px; background:var(--blue); vertical-align:middle; }
+  .note { border-left:3px solid var(--amber); padding:8px 11px; background:#d2992212; font-size:.84rem; color:var(--muted); }
+  .chart { width:100%; height:220px; display:block; margin-top:8px; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.78rem; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  pre.log { background:#0b0d12; border:1px solid var(--border); border-radius:7px; padding:10px; font-size:.75rem; color:#c9d1d9; max-height:220px; overflow:auto; white-space:pre-wrap; }
+  .filter { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 9px; font:inherit; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div class="heading">
+    <div>
+      <h1><i class="bi bi-cpu me-2" style="color:var(--blue)"></i>Qlib Ranking</h1>
+      <div class="muted">Microsoft Qlib (Alpha158 factors + LightGBM) ranks liquid NSE stocks by predicted next-day return, from the local EOD2 daily data.</div>
+    </div>
+    <button class="button" id="trainBtn" type="button" title="Retrain on the latest EOD2 data (runs in the separate .venv-qlib environment, several minutes)"><i class="bi bi-arrow-repeat"></i> Retrain</button>
+  </div>
+
+  <div class="note">Research ranking only, not a trade signal; no orders are placed. The backtest uses today's most liquid stocks, so it has survivorship bias. Treat it as an experiment to compare against the bot's own results, not as proof of an edge.</div>
+  <div class="status" id="status" role="status">Loading…</div>
+  <pre class="log" id="log" hidden></pre>
+
+  <section id="results" hidden>
+    <h2>Walk-forward test <span class="muted" id="testWindow"></span></h2>
+    <div class="muted">Measured only on years the model never trained on. IC/RankIC: daily correlation of the score with the next-day return (above ~0.03 is useful for daily data). Portfolio: the top-K stocks each day, equal weight, after costs, against the equal-weight universe.</div>
+    <div class="grid" id="metrics" style="margin-top:12px"></div>
+    <div class="table-wrap" style="max-height:none">
+      <table>
+        <thead><tr><th></th><th>Strategy (same scores)</th><th>Gross / yr</th><th>After costs / yr</th><th>Avg daily turnover</th><th>Sharpe</th><th>Max drawdown</th></tr></thead>
+        <tbody id="strategies"></tbody>
+      </table>
+    </div>
+    <div class="muted" style="margin-top:6px">Turnover decides the outcome: the same scores re-picked daily lose most of their gross return to costs. Real costs (STT, brokerage, impact) can be higher than the assumed rate.</div>
+    <div class="panel">
+      <div class="legend"><span><i style="background:var(--blue)"></i>Top-K portfolio (TopkDropout, after costs)</span><span><i style="background:var(--muted)"></i>Universe (equal weight)</span></div>
+      <svg class="chart" id="curve" viewBox="0 0 1000 220" preserveAspectRatio="none" role="img" aria-label="Growth of 1 for the top-K portfolio and the universe"></svg>
+    </div>
+
+    <h2>Latest ranking <span class="muted" id="rankDate"></span> <span class="muted" id="rankCount"></span></h2>
+    <div class="muted" id="rankMeta"></div>
+    <div style="margin-top:10px"><input class="filter" id="filter" placeholder="Filter symbol…" aria-label="Filter symbol"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Symbol</th><th>Score</th><th>Percentile</th><th>Close (₹)</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const pct = (v, d = 1) => v == null ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(d)}%`;
+  const share = (v, d = 0) => v == null ? '—' : `${(v * 100).toFixed(d)}%`;
+  const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+  let ranking = [], timer = null;
+
+  function setStatus(text, kind) { $('status').textContent = text; $('status').className = 'status' + (kind ? ' ' + kind : ''); }
+
+  function metric(label, value, sub, klass = '') {
+    return `<div class="metric"><div class="metric-label">${label}</div><div class="metric-value ${klass}">${value}</div><div class="metric-sub">${sub || ''}</div></div>`;
+  }
+
+  function renderCurve(curve) {
+    const svg = $('curve');
+    if (!curve || curve.length < 2) { svg.innerHTML = ''; return; }
+    const vals = curve.flatMap(p => [p.portfolio, p.universe]);
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+    const path = key => curve.map((p, i) => `${i ? 'L' : 'M'}${(i / (curve.length - 1) * 1000).toFixed(1)},${(210 - (p[key] - lo) / span * 200).toFixed(1)}`).join('');
+    const base = 210 - (1 - lo) / span * 200;
+    svg.innerHTML = `<line x1="0" x2="1000" y1="${base}" y2="${base}" stroke="#30363d" stroke-dasharray="4 4"/>
+      <path d="${path('universe')}" fill="none" stroke="#8b949e" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <path d="${path('portfolio')}" fill="none" stroke="#58a6ff" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <title>${esc(curve[0].date)} to ${esc(curve[curve.length - 1].date)}: portfolio ×${curve[curve.length - 1].portfolio}, universe ×${curve[curve.length - 1].universe}</title>`;
+  }
+
+  function renderRows() {
+    const q = $('filter').value.trim().toUpperCase();
+    // Only the upper half of the ranking is listed.
+    const upper = ranking.filter(r => r.percentile > 50);
+    const list = q ? upper.filter(r => r.symbol.includes(q)) : upper;
+    $('rankCount').textContent = `· showing ${upper.length} of ${ranking.length} stocks above the 50th percentile`;
+    $('rows').innerHTML = list.map(r => `<tr>
+      <td>${r.rank}</td>
+      <td><a href="/pine-chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="Open in Charts">${esc(r.symbol)}</a></td>
+      <td>${Number(r.score).toFixed(4)}</td>
+      <td><span class="bar" style="width:${Math.max(2, r.percentile * 0.6)}px"></span> ${r.percentile}</td>
+      <td>${Number(r.close).toLocaleString('en-IN', {maximumFractionDigits: 2})}</td>
+      <td><a href="/ai-research?symbol=${encodeURIComponent(r.symbol)}&focus=company" title="Pre-fill an AI Research brief">🔎 Research</a></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="muted" style="text-align:left">No matching symbols above the 50th percentile</td></tr>';
+  }
+
+  function render(d) {
+    const env = d.environment || {}, job = d.job || {}, r = d.ranking;
+    $('trainBtn').disabled = !env.ready || job.state === 'running';
+    $('trainBtn').title = env.ready ? 'Retrain on the latest EOD2 data (several minutes)' : env.message;
+    const log = (job.log || []).join('\n');
+    $('log').hidden = !log || job.state === 'idle';
+    $('log').textContent = log;
+    if (job.state === 'running') setStatus(`Training since ${new Date(job.started_at).toLocaleTimeString('en-IN')}… this takes several minutes.`, 'pending');
+    else if (job.state === 'failed') setStatus(job.error || 'Training failed; see the log.', 'error');
+    else if (!env.ready) setStatus(env.message, 'error');
+    else if (!r) setStatus('No ranking yet. Press Retrain to build the dataset and train the model.', '');
+    else setStatus(`Ranking for ${r.data_through} · generated ${new Date(r.generated_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})} IST · ${r.engine}`, 'ready');
+
+    $('results').hidden = !r;
+    if (!r) return;
+    const w = r.walk_forward, p = w.portfolio, u = w.universe;
+    const s = w.strategies || {};
+    $('testWindow').textContent = `${w.test[0]} → ${w.test[1]} · ${w.days} sessions`;
+    $('metrics').innerHTML = [
+      metric('IC / RankIC', `${w.ic} / ${w.rank_ic}`, `ICIR ${w.icir} · RankICIR ${w.rank_icir}`, cls(w.rank_ic)),
+      metric(`Top-${w.top_k} annual`, pct(p.annual_return), `TopkDropout, after ${(w.cost_per_side * 100).toFixed(2)}% per side`, cls(p.annual_return)),
+      metric('Universe annual', pct(u.annual_return), 'equal weight, no costs', cls(u.annual_return)),
+      metric('Excess / year', pct(w.excess_annual), 'top-K minus universe', cls(w.excess_annual)),
+      metric('Sharpe', p.sharpe ?? '—', `universe ${u.sharpe ?? '—'}`),
+      metric('Max drawdown', pct(p.max_drawdown), `universe ${pct(u.max_drawdown)}`, 'down'),
+      metric('Hit rate', share(p.hit_rate), 'days the portfolio rose'),
+    ].join('');
+    const label = {topk_dropout: `TopkDropout (hold ${w.top_k}, replace ≤${(s.topk_dropout || {}).n_drop}/day)`, daily_topk: `Daily re-pick of the top ${w.top_k}`};
+    $('strategies').innerHTML = Object.entries(s).map(([k, v]) => `<tr>
+      <td></td><td>${esc(label[k] || k)}</td><td class="${cls(v.gross.annual_return)}">${pct(v.gross.annual_return)}</td>
+      <td class="${cls(v.net.annual_return)}">${pct(v.net.annual_return)}</td><td>${share(v.avg_daily_turnover)}</td>
+      <td>${v.net.sharpe ?? '—'}</td><td class="down">${pct(v.net.max_drawdown)}</td></tr>`).join('');
+    renderCurve(w.curve);
+    $('rankDate').textContent = `· ${r.data_through}`;
+    $('rankMeta').textContent = `${r.universe.size} stocks (${r.universe.rule}). Label: ${r.label}. ${r.universe.note}`;
+    ranking = r.ranking || [];
+    renderRows();
+  }
+
+  async function load() {
+    clearTimeout(timer);
+    try {
+      const res = await fetch('/api/qlib/rank', {cache: 'no-store'});
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.statusText);
+      render(d);
+      if ((d.job || {}).state === 'running') timer = setTimeout(load, 4000);
+    } catch (e) { setStatus(`Qlib ranking unavailable: ${e.message}`, 'error'); }
+  }
+
+  $('trainBtn').addEventListener('click', async () => {
+    $('trainBtn').disabled = true;
+    try {
+      const res = await fetch('/api/qlib/train', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.statusText);
+    } catch (e) { setStatus(`Could not start training: ${e.message}`, 'error'); }
+    load();
+  });
+  $('filter').addEventListener('input', renderRows);
+  load();
+})();
+</script>
+</body>
+</html>

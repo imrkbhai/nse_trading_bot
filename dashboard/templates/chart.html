@@ -153,6 +153,7 @@
     <span class="brand">📈 Charts</span>
     <span class="spacer"></span>
     <span class="hint">Search e.g. NIFTY · RELIANCE · BANKNIFTY · EURUSD · XAUUSD · XAGUSD · ETHUSDT · PAXGUSDT</span>
+    <button class="btn" id="researchBtn" type="button" title="Pre-fill an AI Research brief for this chart's symbol">🔎 Research</button>
     <button class="btn" id="replayToggle" type="button" title="Choose a historical bar to start replay">Bar Replay</button>
     <button class="btn" id="togglePine" title="Open the Pine Script editor">{ } Pine Editor</button>
   </nav>
@@ -1144,6 +1145,14 @@ function setPanel(open) {
   if (open) code.focus();
 }
 $('togglePine').onclick = () => setPanel($('pine').classList.contains('closed'));
+$('researchBtn').onclick = () => {
+  const sym = deskSymbol();
+  if (!sym) return;
+  const q = new URLSearchParams({ symbol: bareOf(sym), focus: 'company' });
+  const pos = desk.data && desk.data.positions.find((p) => p.symbol === sym);
+  if (pos) { q.set('side', pos.qty > 0 ? 'LONG' : 'SHORT'); q.set('entry', pos.avg_price); }
+  window.open('/ai-research?' + q.toString(), '_blank', 'noopener');
+};
 $('btnClose').onclick = () => setPanel(false);
 
 $('resizer').addEventListener('pointerdown', (e) => {
