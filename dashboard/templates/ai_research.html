@@ -68,6 +68,7 @@
           <option value="quant">Quantitative and technical</option>
           <option value="portfolio">Portfolio and risk</option>
           <option value="thesis">Challenge an investment thesis</option>
+          <option value="fno">NSE F&amp;O positioning (FII/DII, participant OI, global cues)</option>
         </select>
       </div>
       <label class="muted d-block mt-3 mb-2" for="question">Question or analysis brief</label>
@@ -165,6 +166,40 @@
   question.addEventListener('input', () => {
     questionCount.textContent = `${question.value.length} / 3000`;
   });
+
+  // "Research this stock" links from Intraday Picks and Charts pre-fill the brief; the user still presses Run,
+  // because the question is sent to the configured model provider.
+  (function prefillFromLink() {
+    const params = new URLSearchParams(location.search);
+    const symbol = (params.get('symbol') || '').toUpperCase().replace(/^[A-Z_]+:/, '').replace(/-(EQ|INDEX)$/, '');
+    const focus = params.get('focus');
+    const select = document.getElementById('analysisType');
+    if (focus === 'fno' && !symbol) {
+      select.value = 'fno';
+      question.value = 'Using the NSE BOT data (FII/DII cash flows, participant-wise F&O open interest and global cues), ' +
+        'what is the bias for NIFTY and BANKNIFTY for the next session? Show the figures used with their dates, what ' +
+        'would change the view, and any data gaps.';
+      questionCount.textContent = `${question.value.length} / 3000`;
+      setStatus('Brief pre-filled for NSE F&O positioning. Review it, then press Run research.', 'ready');
+      question.focus();
+      return;
+    }
+    if (!/^[A-Z0-9&.-]{1,25}$/.test(symbol)) return;
+    if (focus && [...select.options].some(o => o.value === focus)) select.value = focus;
+    const price = name => { const v = Number(params.get(name)); return Number.isFinite(v) && v > 0 ? v.toFixed(2) : null; };
+    const side = (params.get('side') || '').toUpperCase();
+    const entry = price('entry'), stop = price('stop'), target = price('target');
+    const plan = (side === 'LONG' || side === 'SHORT') && entry
+      ? ` I am considering an intraday ${side.toLowerCase()} near ₹${entry}` +
+        (stop ? `, stop ₹${stop}` : '') + (target ? `, target ₹${target}` : '') + '.'
+      : '';
+    question.value = `Research ${symbol} (NSE India, ${symbol}.NS).${plan} Summarise the latest news, results and corporate ` +
+      `actions, the price trend and key levels, and the main risks${plan ? ' to this trade' : ''}, including what would ` +
+      `invalidate it. Cite sources and note any data gaps.`;
+    questionCount.textContent = `${question.value.length} / 3000`;
+    setStatus(`Brief pre-filled for ${symbol}. Review it, then press Run research.`, 'ready');
+    question.focus();
+  })();
 
   form.addEventListener('submit', async event => {
     event.preventDefault();

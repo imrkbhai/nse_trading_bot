@@ -125,7 +125,8 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
     services = {"india": india_market, "global": global_market, "chart": chart_data, "chain": option_chain,
                 "context": market_context, "openbb": openbb_data, "heatmap": heatmap, "picker": picker,
-                "market_lab": market_lab, "data_lab": data_lab, "participant_oi": participant_oi}
+                "market_lab": market_lab, "data_lab": data_lab, "participant_oi": participant_oi,
+                "global_cues": None, "qlib_rank": None}
     services_lock = threading.RLock()
     market_lab_sector_cache = {}
     market_lab_sector_lock = threading.Lock()
@@ -381,7 +382,19 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     from dashboard.tradingagents import TradingAgentsBusy, TradingAgentsError, TradingAgentsRunner, \
         TradingAgentsUnavailable
 
-    tradingagents_runner = TradingAgentsRunner(Path(__file__).resolve().parent.parent)
+    project_root = Path(__file__).resolve().parent.parent
+
+    def _refresh_ta_skill():
+        from market.nse_participants import ParticipantOIService
+        from market.ta_skill import install_skill
+        install_skill(
+            project_root,
+            cash=lambda: _service("context", _new_context).fii_dii_report(),
+            participants=lambda: _service("participant_oi", ParticipantOIService).history(10),
+            cues=lambda: _service("global_cues", _new_global_cues).snapshot(),
+        )
+
+    tradingagents_runner = TradingAgentsRunner(project_root, before_run=_refresh_ta_skill)
     app.extensions["tradingagents_runner"] = tradingagents_runner
 
     @app.route("/ai-research")
@@ -504,6 +517,52 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     @app.route("/api/market/india")
     def api_market_india():
         return jsonify(_service("india", _new_india_market).snapshot())
+
+    def _new_qlib_rank():
+        from market.qlib_rank import QlibRankService
+        return QlibRankService(Path(__file__).resolve().parent.parent)
+
+    @app.route("/qlib")
+    def qlib_page():
+        return render_template("qlib.html")
+
+    @app.route("/api/qlib/rank")
+    def api_qlib_rank():
+        service = _service("qlib_rank", _new_qlib_rank)
+        try:
+            ranking = service.ranking()
+        except (OSError, ValueError) as exc:
+            return jsonify({"error": f"Qlib ranking file unreadable: {exc}", **service.status()}), 500
+        return jsonify({"ranking": ranking, **service.status()})
+
+    @app.route("/api/qlib/train", methods=["POST"])
+    def api_qlib_train():
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify(_service("qlib_rank", _new_qlib_rank).start(
+                top=int(body.get("top", 200)), top_k=int(body.get("top_k", 20)))), 202
+        except (TypeError, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 409
+
+    def _nifty_close():
+        for row in (_service("india", _new_india_market).snapshot().get("indices") or []):
+            if row.get("name") == "NIFTY 50":
+                return row.get("ltp")
+        return None
+
+    def _new_global_cues():
+        from market.global_cues import GlobalCuesService
+        return GlobalCuesService(nifty_close=_nifty_close)
+
+    @app.route("/api/market/global-cues")
+    def api_market_global_cues():
+        try:
+            return jsonify(_service("global_cues", _new_global_cues).snapshot())
+        except Exception as exc:
+            logger.exception("Global cues unavailable")
+            return jsonify({"error": f"Global cues unavailable: {exc}"}), 502
 
     @app.route("/heatmap")
     def heatmap_page():

@@ -42,6 +42,8 @@
   .candidate-table tbody tr[data-symbol]:hover { background: #1c2128; }
   .candidate-table .up { color: var(--green); } .candidate-table .down { color: var(--red); }
   .candidate-scroll { overflow-x: auto; }
+  .rs { color: #58a6ff; text-decoration: none; white-space: nowrap; }
+  .rs:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -63,8 +65,8 @@
     </div>
     <div class="candidate-scroll">
       <table class="candidate-table">
-        <thead><tr><th>#</th><th>Symbol</th><th>Price</th><th>Change</th><th>Volume</th><th>Day range</th><th>Activity score</th><th>Bias</th></tr></thead>
-        <tbody id="intradayCandidates"><tr><td colspan="8" class="empty">Available after 9:20 IST when live quotes are ready</td></tr></tbody>
+        <thead><tr><th>#</th><th>Symbol</th><th>Price</th><th>Change</th><th>Volume</th><th>Day range</th><th>Activity score</th><th>Bias</th><th></th></tr></thead>
+        <tbody id="intradayCandidates"><tr><td colspan="9" class="empty">Available after 9:20 IST when live quotes are ready</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -82,12 +84,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const num = (v, d = 2) => v == null ? '—' : (+v).toLocaleString('en-IN', {minimumFractionDigits: d, maximumFractionDigits: d});
 const pct = v => `${v > 0 ? '+' : ''}${(+v).toFixed(2)}%`;
 const dir = v => v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
+// Link to AI Research with the stock (and the setup's plan) pre-filled; nothing runs until the user presses Run.
+function researchUrl(symbol, plan = {}) {
+  const q = new URLSearchParams({symbol: String(symbol).replace(/^NSE:/, '').replace(/-EQ$/, ''), focus: 'company'});
+  for (const k of ['side', 'entry', 'stop', 'target']) if (plan[k] != null) q.set(k, plan[k]);
+  return '/ai-research?' + q.toString();
+}
 
 function renderCandidates(snapshot) {
   const body = document.getElementById('intradayCandidates');
   const capturedAt = document.getElementById('candidateCapturedAt');
   if (!snapshot.intraday_candidates_ready) {
-    body.innerHTML = '<tr><td colspan="8" class="empty">Available after 9:20 IST when live quotes are ready</td></tr>';
+    body.innerHTML = '<tr><td colspan="9" class="empty">Available after 9:20 IST when live quotes are ready</td></tr>';
     capturedAt.textContent = '';
     return;
   }
@@ -106,7 +114,8 @@ function renderCandidates(snapshot) {
       <td>${Number(candidate.range_pct).toFixed(2)}%</td>
       <td>${Number(candidate.score).toFixed(1)}</td>
       <td class="${dir(candidate.change_pct)}">${candidate.change_pct > 0 ? 'UP' : candidate.change_pct < 0 ? 'DOWN' : 'FLAT'}</td>
-    </tr>`).join('') : '<tr><td colspan="8" class="empty">No liquid NIFTY 50 candidates were available at capture time</td></tr>';
+      <td><a class="rs" href="${researchUrl(candidate.symbol)}" title="Pre-fill an AI Research brief">🔎</a></td>
+    </tr>`).join('') : '<tr><td colspan="9" class="empty">No liquid NIFTY 50 candidates were available at capture time</td></tr>';
 }
 
 async function loadCandidates() {
@@ -117,7 +126,7 @@ async function loadCandidates() {
     if (!response.ok) throw new Error(snapshot.error || response.statusText);
     renderCandidates(snapshot);
   } catch (err) {
-    body.innerHTML = `<tr><td colspan="8" class="empty">Intraday candidates unavailable: ${esc(err.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="empty">Intraday candidates unavailable: ${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -131,7 +140,8 @@ function card(p) {
     <div class="meta"><span>₹<b>${num(p.price)}</b> <span style="color:${p.change_pct >= 0 ? 'var(--green)' : 'var(--red)'}">${pct(p.change_pct)}</span></span>
       <span>Entry <b>${num(p.entry)}</b></span><span>SL <b style="color:var(--red)">${num(p.stop)}</b></span>
       <span>Target <b style="color:var(--green)">${num(p.target)}</b></span>
-      <span>Trend <b>${esc(p.trend)}</b></span><span>vs MA5 <b>${pct(p.bias_ma5)}</b></span><span>Vol pace <b>${num(p.volume_pace, 1)}×</b></span></div>
+      <span>Trend <b>${esc(p.trend)}</b></span><span>vs MA5 <b>${pct(p.bias_ma5)}</b></span><span>Vol pace <b>${num(p.volume_pace, 1)}×</b></span>
+      ${qlibBadge(p.symbol)}<a class="rs" href="${researchUrl(p.symbol, {side: p.side, entry: p.entry, stop: p.stop, target: p.target})}" title="Pre-fill an AI Research brief for this setup">🔎 Research</a></div>
     <ul>${p.reasons.map(r => `<li class="ok">${esc(r)}</li>`).join('')}${p.risks.map(r => `<li class="bad">${esc(r)}</li>`).join('')}</ul>
   </div>`;
 }
@@ -143,20 +153,39 @@ function fill(id, list) {
 }
 
 document.querySelector('.cols').addEventListener('click', e => {
+  if (e.target.closest('a')) return;
   const r = e.target.closest('.row1');
   if (r) window.open(`/chart?symbol=${encodeURIComponent('NSE:' + r.dataset.symbol)}&tf=5`, '_blank', 'noopener');
 });
 
 document.getElementById('intradayCandidates').addEventListener('click', e => {
+  if (e.target.closest('a')) return;
   const row = e.target.closest('tr[data-symbol]');
   if (!row) return;
   const symbol = row.dataset.symbol.replace(/-EQ$/, '');
   window.open(`/chart?symbol=${encodeURIComponent(symbol)}&tf=5`, '_blank', 'noopener');
 });
 
+// Qlib research ranking (if one has been generated): percentile shown on each setup card.
+let qlib = { bySymbol: {}, asOf: null };
+function qlibBadge(symbol) {
+  const r = qlib.bySymbol[String(symbol).toUpperCase()];
+  if (!r) return '';
+  const color = r.percentile >= 70 ? 'var(--green)' : r.percentile <= 30 ? 'var(--red)' : 'var(--muted)';
+  return `<a class="rs" href="/qlib" style="color:${color}" title="Qlib research ranking (data through ${esc(qlib.asOf)}): rank ${r.rank}, percentile ${r.percentile}. Research only, not a signal.">Qlib P${Math.round(r.percentile)}</a>`;
+}
+async function loadQlib() {
+  try {
+    const d = await (await fetch('/api/qlib/rank', {cache: 'no-store'})).json();
+    const r = d.ranking;
+    if (r && Array.isArray(r.ranking)) qlib = { asOf: r.data_through, bySymbol: Object.fromEntries(r.ranking.map(x => [x.symbol, x])) };
+  } catch (e) { /* the Qlib ranking is optional */ }
+}
+
 async function load() {
   let open = false;
   loadCandidates();
+  if (!qlib.asOf) await loadQlib();
   try {
     const d = await (await fetch('/api/market/picks')).json();
     open = !!d.market_open;

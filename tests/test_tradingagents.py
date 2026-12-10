@@ -62,6 +62,64 @@ class TradingAgentsRunnerTests(unittest.TestCase):
             self.assertIn("--json", run.call_args.args[0])
             self.assertFalse(run.call_args.kwargs["check"])
 
+    def test_pre_run_hook_runs_first_and_its_failure_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "third_party" / "tradingagents" / "dist" / "cli" / "main.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("// built test CLI", encoding="utf-8")
+            order = []
+
+            def hook():
+                order.append("hook")
+                raise OSError("skills folder not writable")
+
+            def fake_run(*args, **kwargs):
+                order.append("cli")
+                return subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(
+                    {"event": {"type": "turn.completed", "answer": "Neutral.", "sources": []}}) + "\n", stderr="")
+
+            runner = TradingAgentsRunner(root, before_run=hook)
+            with (
+                patch("dashboard.tradingagents.shutil.which", return_value="node.exe"),
+                patch("dashboard.tradingagents.subprocess.run", side_effect=fake_run) as run,
+            ):
+                started = runner.start({"analysis_type": "fno", "question": "Bias for NIFTY tomorrow?"})
+                deadline = time.monotonic() + 2
+                result = runner.get(started["id"])
+                while result["status"] in {"queued", "running"} and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    result = runner.get(started["id"])
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(order, ["hook", "cli"])
+            self.assertIn("nse-fno-positioning skill", run.call_args.args[0][3])
+
+    def test_skill_install_writes_skill_and_dated_references(self):
+        from market.ta_skill import SKILL_NAME, install_skill
+
+        project_root = Path(__file__).resolve().parent.parent
+        cash = {"from_saved": True, "saved_at": "2026-12-10T00:37:40+05:30", "records": [], "history": [
+            {"date": "09-Dec-2026", "category": "FII", "buy": 21051.96, "sell": 17639.73, "net": 3412.23}]}
+        fii = {"fut_idx_net": -87516, "fut_idx_net_chg": -1028, "fut_idx_long_pct": 24.9, "fut_stk_net": 946130,
+               "opt_idx_call_net": -87729, "opt_idx_call_net_chg": -50461, "opt_idx_put_net": 258666,
+               "opt_idx_put_net_chg": 7565}
+        participants = {"source": "NSE participant-wise open interest", "sessions": [
+            {"date": "2026-12-09", "participants": {"FII": fii}}]}
+
+        def cues():
+            raise ConnectionError("TradingView blocked")
+
+        with tempfile.TemporaryDirectory() as home:
+            target = install_skill(project_root, cash=lambda: cash, participants=lambda: participants,
+                                   cues=cues, home=Path(home))
+            self.assertEqual(target.name, SKILL_NAME)
+            self.assertIn("name: nse-fno-positioning", (target / "SKILL.md").read_text(encoding="utf-8"))
+            text = (target / "references" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("| 09-Dec-2026 | FII | 21,051.96 | 17,639.73 | +3,412.23 |", text)
+        self.assertIn("last downloaded figures (saved 2026-12-10T00:37:40+05:30)", text)
+        self.assertIn("| FII | -87,516 (-1,028) | 24.9 |", text)
+        self.assertIn("Unavailable: ConnectionError: TradingView blocked.", text)
+
     def test_provider_error_is_redacted_before_returning(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -52,6 +52,15 @@
   .badge-buy  { color: var(--green); background: rgba(63,185,80,.12); border-radius: 4px; padding: 1px 8px; font-weight: 600; }
   .badge-sell { color: var(--red);   background: rgba(248,81,73,.12); border-radius: 4px; padding: 1px 8px; font-weight: 600; }
   .muted { color: var(--muted); font-size: .78rem; }
+  .cue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .cue { background: var(--surface2); border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 8px; padding: 7px 10px; }
+  .cue.supportive { border-left-color: var(--green); } .cue.adverse { border-left-color: var(--red); }
+  .cue .nm { font-size: .7rem; color: var(--muted); }
+  .cue .px { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .cue .ch { font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .cue-tally { font-size: .75rem; font-weight: 700; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border); }
+  .cue-tally.on { color: var(--green); border-color: rgba(63,185,80,.5); background: rgba(63,185,80,.1); }
+  .cue-tally.off { color: var(--red); border-color: rgba(248,81,73,.5); background: rgba(248,81,73,.1); }
 </style>
 </head>
 <body>
@@ -78,6 +87,15 @@
   <div id="alertBox" class="alert d-none py-2 small" role="alert"></div>
 
   <div class="idx-grid mb-3" id="indices"></div>
+
+  <div class="panel mb-3" id="cuesPanel">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div class="section-title mb-0">🌍 Global cues for the next session</div>
+      <div class="d-flex align-items-center gap-2"><span class="cue-tally" id="cuesTally">—</span><span class="muted" id="cuesUpdated"></span></div>
+    </div>
+    <div class="cue-grid" id="cues"><div class="muted">Loading…</div></div>
+    <div class="muted mt-2" id="cuesNote">Green = supportive for Indian equities, red = adverse (a rise in yields, the dollar, VIX, crude or USD/INR counts as adverse). Context only, not a trade signal.</div>
+  </div>
 
   <div class="row g-3 mb-3">
     <div class="col-lg-4">
@@ -201,6 +219,38 @@ async function loadSnapshot() {
 
 loadSnapshot();
 setInterval(loadSnapshot, REFRESH_MS);
+
+// ── Global cues ───────────────────────────────────────────────────────
+function cueCard(c) {
+  const cls = c.change_pct > 0 ? 'up' : c.change_pct < 0 ? 'down' : 'flat';
+  const chg = c.change_bps != null ? `${sign(c.change_bps)}${c.change_bps} bps`
+    : c.change_pct == null ? '—' : pct(c.change_pct);
+  const extra = c.vs_nifty != null
+    ? `<div class="muted" title="GIFT Nifty minus the last NIFTY 50 close">${sign(c.vs_nifty)}${num(c.vs_nifty, 1)} vs NIFTY (${pct(c.vs_nifty_pct)})</div>` : '';
+  return `<div class="cue ${esc(c.effect)}" title="${esc(c.symbol)} · ${esc(c.effect)}">
+    <div class="nm">${esc(c.name)}</div>
+    <div class="px">${num(c.close, c.close >= 1000 ? 1 : 2)}${esc(c.unit)}</div>
+    <div class="ch ${cls}">${chg}</div>${extra}</div>`;
+}
+
+async function loadCues() {
+  try {
+    const r = await fetch('/api/market/global-cues', {cache: 'no-store'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    document.getElementById('cues').innerHTML = (d.cues || []).map(cueCard).join('') || '<div class="muted">No cues available</div>';
+    const tally = document.getElementById('cuesTally');
+    tally.className = 'cue-tally' + (d.label === 'Risk-on' ? ' on' : d.label === 'Risk-off' ? ' off' : '');
+    tally.textContent = `${d.label} · ${d.score > 0 ? '+' : ''}${d.score} / ${d.max_score}`;
+    tally.title = 'Weighted count of supportive minus adverse moves (GIFT Nifty counts twice); moves under 0.15% count as flat.';
+    document.getElementById('cuesUpdated').textContent = `${d.source} · ${new Date(d.updated).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})} IST`
+      + ((d.errors || []).length ? ` · some quotes missing (${d.errors.join(', ')})` : '');
+  } catch (e) {
+    document.getElementById('cues').innerHTML = `<div class="muted">Global cues unavailable: ${esc(e.message)}</div>`;
+  }
+}
+loadCues();
+setInterval(() => { if (!document.hidden) loadCues(); }, 60000);
 </script>
 </body>
 </html>
