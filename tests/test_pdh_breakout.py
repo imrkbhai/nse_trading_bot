@@ -114,6 +114,35 @@ class ExitTests(unittest.TestCase):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_pdl_short_is_the_exact_mirror_of_the_long_rules(self):
+        import importlib.util
+        from pathlib import Path
+
+        spec = importlib.util.spec_from_file_location(
+            "intraday_backtest", Path(__file__).resolve().parent.parent / "backtesting" / "intraday_backtest.py")
+        bt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bt)
+        long_df = frame(UP, {**BREAKOUT, **FILL, **T1_BAR, 9: (105.0, 105.1, 104.6, 104.8)})
+        # Reflect every price around 200: rising days become falling ones and the PDH break a PDL break.
+        short_df = pd.DataFrame({"open": 200 - long_df["open"], "high": 200 - long_df["low"],
+                                 "low": 200 - long_df["high"], "close": 200 - long_df["close"],
+                                 "volume": long_df["volume"]}, index=long_df.index)
+        longs = [t for t in bt.pdh_trades(long_df, "X", short=False) if t["entry_time"].startswith("2026-11-09")]
+        shorts = [t for t in bt.pdh_trades(short_df, "X", short=True) if t["entry_time"].startswith("2026-11-09")]
+        self.assertEqual(len(longs), 1)
+        self.assertEqual(len(shorts), 1)
+        self.assertEqual(shorts[0]["side"], "SELL")
+        self.assertEqual((shorts[0]["entry"], shorts[0]["stop"]), (round(200 - 104.65, 2), round(200 - 103.9, 2)))
+        self.assertEqual(shorts[0]["outcome"], longs[0]["outcome"])
+        # Costs scale with price and the cash cap sizes differently at 95 vs 105, so compare cost-free R:
+        # half at 1R then breakeven is +0.5R either way (up to share rounding).
+        bt.COST_PCT = 0.0
+        long_r = [t for t in bt.pdh_trades(long_df, "X", short=False) if t["entry_time"].startswith("2026-11-09")][0]["r"]
+        short_r = [t for t in bt.pdh_trades(short_df, "X", short=True) if t["entry_time"].startswith("2026-11-09")][0]["r"]
+        self.assertAlmostEqual(long_r, 0.5, places=2)
+        self.assertAlmostEqual(short_r, 0.5, places=2)
+        self.assertEqual(bt.pdh_trades(long_df, "X", short=True), [])   # a rising market has no PDL break today
+
     def test_scanner_signal_on_breakout_candle(self):
         df = frame(UP, {**BREAKOUT})
         sigs = pine_port.latest_signals(df.loc[:datetime(2026, 11, 9, 9, 45)], ["pdh"], datetime(2026, 11, 9, 9, 51))

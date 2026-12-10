@@ -76,7 +76,7 @@ class Trade:
     @property
     def pnl(self) -> float:
         gross = sum(q * (px - self.entry) for _, q, px, _ in self.exits)
-        return gross - self.setup.qty * self.entry * self.cost_pct / 100.0
+        return gross - self.setup.qty * abs(self.entry) * self.cost_pct / 100.0
 
     @property
     def risk(self) -> float:
@@ -103,7 +103,8 @@ def _size(p: PdhParams, trigger: float, stop: float) -> int:
     if risk <= 0:
         return 0
     by_risk = math.floor(p.capital * p.risk_pct / 100.0 / risk)
-    by_cash = math.floor(p.capital * p.max_leverage / trigger)
+    # abs(): the PDL backtest runs these rules on negated prices (a mirrored short).
+    by_cash = math.floor(p.capital * p.max_leverage / abs(trigger))
     return max(0, min(by_risk, by_cash))
 
 
