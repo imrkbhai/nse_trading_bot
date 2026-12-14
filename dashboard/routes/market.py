@@ -82,6 +82,8 @@ def register(app, ctx):
     @app.route("/api/orderflow")
     def api_orderflow():
         from datetime import date as _date
+
+        from config import Config
         from market.order_flow import DEFAULT_ROW, SOURCE, build_bars, get_recorder, underlying_of
 
         rec = get_recorder()
@@ -98,8 +100,11 @@ def register(app, ctx):
         if tf not in (1, 3, 5, 15, 30) or not 0.05 <= row <= 500:
             return jsonify({"error": "tf must be 1, 3, 5, 15 or 30 and row 0.05-500"}), 400
         ticks = rec.load(symbol, day) if symbol else []
+        status = rec.status
+        if status.get("state") == "idle" and not Config().ORDERFLOW_ENABLED:
+            status = dict(status, message="Recorder off (set ORDERFLOW_ENABLED=true and restart to record)")
         return jsonify({"symbol": symbol, "date": day.isoformat(), "tf": tf, "row": row, "ticks": len(ticks),
-                        "bars": build_bars(ticks, tf, row), "recorded": recorded, "status": rec.status,
+                        "bars": build_bars(ticks, tf, row), "recorded": recorded, "status": status,
                         "live_symbols": rec.symbols(), "source": SOURCE})
 
     @app.route("/api/market/global-cues")

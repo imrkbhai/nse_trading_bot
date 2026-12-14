@@ -91,8 +91,8 @@ class Config:
 
     # Optional OpenBB data enrichment; Fyers remains authoritative for NSE and orders.
     OPENBB_ENABLED: bool = os.getenv("OPENBB_ENABLED", "false").strip().lower() == "true"
-    # Order flow prototype: records index-futures ticks from the Fyers live feed (no REST requests).
-    ORDERFLOW_ENABLED: bool = os.getenv("ORDERFLOW_ENABLED", "true").strip().lower() == "true"
+    # Order flow prototype: records index-futures ticks from the Fyers live feed (no REST requests). Off by default.
+    ORDERFLOW_ENABLED: bool = os.getenv("ORDERFLOW_ENABLED", "false").strip().lower() == "true"
     ORDERFLOW_UNDERLYINGS: str = os.getenv("ORDERFLOW_UNDERLYINGS", "NIFTY,BANKNIFTY")
 
     # ── FNO Options (fno_main.py) ──────────────────────────────────────────
@@ -134,8 +134,8 @@ class Config:
     GAP_MAX_CAPITAL:    float = float(os.getenv("GAP_MAX_CAPITAL",    "50000"))
     GAP_MAX_DAILY_LOSS: float = float(os.getenv("GAP_MAX_DAILY_LOSS", "5000"))
 
-    # Kronos AI forecast card (CPU, about a minute per forecast; model downloads once from Hugging Face)
-    KRONOS_ENABLED:  bool = os.getenv("KRONOS_ENABLED", "true").lower() == "true"
+    # Kronos AI forecast card on Forex (CPU, about a minute per forecast; model downloads once from Hugging Face). Off by default.
+    KRONOS_ENABLED:  bool = os.getenv("KRONOS_ENABLED", "false").lower() == "true"
     KRONOS_PRED_LEN: int  = int(os.getenv("KRONOS_PRED_LEN", "12"))
     KRONOS_SAMPLES:  int  = int(os.getenv("KRONOS_SAMPLES",  "16"))
 

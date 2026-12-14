@@ -79,6 +79,9 @@ class CompletedBarTest(unittest.TestCase):
 
 class KronosRouteTest(unittest.TestCase):
     def setUp(self):
+        on = mock.patch("config.Config.KRONOS_ENABLED", True)   # off by default; these tests exercise the route
+        on.start()
+        self.addCleanup(on.stop)
         self.client = create_app(india_market=object(), global_market=object()).test_client()
 
     def test_returns_latest_forecast(self):

@@ -87,3 +87,14 @@ def test_route_and_page(tmp_path, monkeypatch):
     assert data["ticks"] == 3 and data["row"] == 5.0
     assert data["bars"][0]["delta"] == 300 - 40
     assert client.get("/api/orderflow?tf=7").status_code == 400
+
+
+def test_route_says_recorder_is_off_when_disabled(tmp_path, monkeypatch):
+    import market.order_flow as of
+    from config import Config
+    from dashboard.app import create_app
+
+    monkeypatch.setattr(of, "_recorder", OrderFlowRecorder(lambda: "x:y", ["NIFTY"], data_dir=tmp_path))
+    monkeypatch.setattr(Config, "ORDERFLOW_ENABLED", False)
+    status = create_app().test_client().get("/api/orderflow").get_json()["status"]
+    assert status["state"] == "idle" and status["message"].startswith("Recorder off")
