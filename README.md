@@ -139,11 +139,10 @@ The Charts tab has a **simulated** paper-trading desk, modelled on the Vela term
 
 `strategies/pine_port.py` re-implements the TradingView scripts with Pine's own formulas (Wilder ATR/ADX, daily-anchored VWAP, EMA), so the bot and your charts agree:
 
-- `vwap_ema` — **VWAP EMA Early Rejection** from `pine/ema_orb_rky.pine`: same filters, confidence score and cooldown. Stop = rejection candle's wick − 0.1 ATR; target = `PINE_RR` × risk.
 - `orb` — **Opening Range Breakout**: first close beyond the `PINE_ORB_MINUTES` range, one per side per day, with the EMA trend. Stop = range midpoint (at least 0.5 ATR away). The Pine version uses higher-timeframe EMAs; the port approximates them with EMA20 vs EMA60 on the chart.
 - Signals note whether price is above, below or inside the **prior day's value area** (volume-profile POC/VAH/VAL, as in the footprint indicator).
 
-Enable them in the equity scanner with `PINE_STRATEGIES=vwap_ema,orb` (requires `EQUITY_SCANNER_ENABLED=true`). They run on closed 5-minute bars only.
+Enable it in the equity scanner with `PINE_STRATEGIES=orb` (requires `EQUITY_SCANNER_ENABLED=true`). It runs on closed 5-minute bars only. **VWAP EMA Early Rejection** (`pine/ema_orb_rky.pine`) and the **PDH/PDL breakout** lost money in the 1-year 5-minute backtest, so they were archived as research code in `tools/vwap_ema_rejection.py` and `tools/pdh_breakout.py`; the scanner logs and ignores them if they are still listed in `PINE_STRATEGIES`.
 
 **Regime filter** (`REGIME_FILTER`): every equity/Pine signal is checked against the symbol's regime — ADX(14) ≥ `REGIME_ADX_TREND` = trending, < `REGIME_ADX_RANGE` = range-bound, EMA20 vs EMA50 for direction, India VIX ≥ `REGIME_VIX_HIGH` = high volatility.
 - `tag` (default): adds the regime to the reasons and cuts confidence by 10 for counter-trend or range-bound signals.
@@ -245,7 +244,7 @@ One-off research and maintenance scripts that the bot never runs. Start them fro
 | `backtest.py` | Old signal-engine replay; starts its own dashboard on port 5000, so stop the bot first |
 | `find_symbols.py` | One-off Fyers option-symbol lookup |
 
-`backtesting/intraday_backtest.py` (PDH/PDL/VWAP-EMA) and `research/qlib_rank.py` (Qlib training, run in `.venv-qlib`) stay in their own folders.
+`research/qlib_rank.py` (Qlib training, run in `.venv-qlib`) stays in its own folder. Archived strategies also live here as research code: `intraday_backtest.py` (PDH long, PDL short and VWAP-EMA on Fyers 5-minute data; `python tools/intraday_backtest.py --days 365`), `pdh_breakout.py` and `vwap_ema_rejection.py`.
 
 ## Market holidays
 

@@ -1,10 +1,12 @@
 import unittest
+from unittest import mock
 from datetime import date, datetime, time, timedelta
 
 import pandas as pd
 
 from strategies import pine_port
-from strategies.pdh_breakout import PdhParams, htf_sma, scan
+from tools import pdh_breakout
+from tools.pdh_breakout import PdhParams, htf_sma, scan
 
 PRIOR = [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4), date(2026, 11, 5), date(2026, 11, 6)]
 TODAY = date(2026, 11, 9)
@@ -119,7 +121,7 @@ class IntegrationTests(unittest.TestCase):
         from pathlib import Path
 
         spec = importlib.util.spec_from_file_location(
-            "intraday_backtest", Path(__file__).resolve().parent.parent / "backtesting" / "intraday_backtest.py")
+            "intraday_backtest", Path(__file__).resolve().parent.parent / "tools" / "intraday_backtest.py")
         bt = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bt)
         long_df = frame(UP, {**BREAKOUT, **FILL, **T1_BAR, 9: (105.0, 105.1, 104.6, 104.8)})
@@ -145,7 +147,8 @@ class IntegrationTests(unittest.TestCase):
 
     def test_scanner_signal_on_breakout_candle(self):
         df = frame(UP, {**BREAKOUT})
-        sigs = pine_port.latest_signals(df.loc[:datetime(2026, 11, 9, 9, 45)], ["pdh"], datetime(2026, 11, 9, 9, 51))
+        with mock.patch.dict(pine_port._GENERATORS, {"pdh": pdh_breakout.signals}):   # archived; not a live strategy
+            sigs = pine_port.latest_signals(df.loc[:datetime(2026, 11, 9, 9, 45)], ["pdh"], datetime(2026, 11, 9, 9, 51))
         self.assertEqual(len(sigs), 1)
         self.assertEqual((sigs[0].side, sigs[0].entry, sigs[0].stop), ("BUY", 104.65, 103.9))
 

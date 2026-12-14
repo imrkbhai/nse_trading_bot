@@ -1,19 +1,19 @@
 """Backtest PDH breakout (long), PDL breakout (short) and VWAP-EMA rejection on Fyers 5-minute data.
 
-    python backtesting/intraday_backtest.py --days 365            # NIFTY 50 stocks, last year
-    python backtesting/intraday_backtest.py --symbols TCS,INFY --days 120
+    python tools/intraday_backtest.py --days 365            # NIFTY 50 stocks, last year
+    python tools/intraday_backtest.py --symbols TCS,INFY --days 120
 
 Research only; places no orders. Candles are cached under data/intraday_cache/ (git-ignored), so a
 re-run only asks Fyers for missing days. One Fyers history request covers at most ~95 days.
 
 Rules, all intraday with a 0.05 % round-trip cost (PdhParams.cost_pct):
-- PDH long  : strategies.pdh_breakout as used by the bot (5-min close above the previous day's high,
+- PDH long  : tools/pdh_breakout.py, archived from the bot (5-min close above the previous day's high,
               above the 20 SMA of 15m and 1h, buy-stop above the candle, stop = day's low, half at 1R,
               rest trailed on a close below VWAP, flat 15:00, one trade per stock per day).
 - PDL short : the same engine run on negated prices, i.e. the exact mirror: close below the previous
               day's low, below both 20 SMAs, sell-stop under the candle, stop = day's high, half at 1R,
               rest exits on a close above VWAP.
-- VWAP-EMA  : strategies.pine_port signals (both sides). Entry at the next bar's open, the signal's
+- VWAP-EMA  : tools/vwap_ema_rejection.py signals (both sides). Entry at the next bar's open, the signal's
               stop (0.1 ATR beyond the wick), target 2R from the actual entry; stop wins when a bar
               touches both; no entries after 14:30; flat at 15:15; one position per stock at a time.
 """
@@ -32,8 +32,9 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from strategies import pdh_breakout  # noqa: E402
-from strategies.pine_port import generate, to_ist_naive  # noqa: E402
+from strategies.pine_port import to_ist_naive  # noqa: E402
+from tools import pdh_breakout  # noqa: E402
+from tools.vwap_ema_rejection import signals as vwap_ema_signals  # noqa: E402
 
 CACHE = ROOT / "data" / "intraday_cache"
 OUT = ROOT / "reports" / "intraday_backtest.json"
@@ -120,7 +121,7 @@ def pdh_trades(df: pd.DataFrame, symbol: str, short: bool) -> list[dict]:
 
 
 def vwap_ema_trades(df: pd.DataFrame, symbol: str, rr: float = 2.0) -> list[dict]:
-    signals = generate(df, "vwap_ema", rr=rr)
+    signals = vwap_ema_signals(df, rr=rr)
     times = df.index
     o, h, low = df["open"].to_numpy(), df["high"].to_numpy(), df["low"].to_numpy()
     out, busy_until = [], pd.Timestamp.min

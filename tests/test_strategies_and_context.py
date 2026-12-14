@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 
 import numpy as np
@@ -16,6 +17,7 @@ from market.context import FiiDiiStore, MarketContextService, bias, cpr, parse_f
 from shared_state import state
 from storage.signal_store import SignalStore
 from strategies import pine_port, regime
+from tools import vwap_ema_rejection as vwap_ema
 
 
 def frame(start, closes, freq="5min", spread=1.0, volume=1000.0, opens=None):
@@ -29,7 +31,7 @@ def frame(start, closes, freq="5min", spread=1.0, volume=1000.0, opens=None):
 def uptrend_with_rejection():
     """Steady 1-minute uptrend, then one bar that dips into the EMA zone and closes back above it."""
     base = frame("2026-11-09 09:15", 100 + np.arange(90) * 1.0, freq="1min", spread=2.0)
-    res = pine_port.vwap_ema_rejection(base)
+    res = vwap_ema.vwap_ema_rejection(base)
     hi = float(max(res["ema_fast"].iloc[-1], res["ema_slow"].iloc[-1]))
     a = float(res["atr"].iloc[-1])
     o, c = hi + 0.1, hi + 0.1 + 0.6 * a
@@ -53,11 +55,11 @@ class PinePortTests(unittest.TestCase):
 
     def test_vwap_ema_rejection_fires_on_wick_into_zone(self):
         df = uptrend_with_rejection()
-        res = pine_port.vwap_ema_rejection(df)
+        res = vwap_ema.vwap_ema_rejection(df)
         self.assertTrue(res["buy"].iloc[-1])
         self.assertFalse(res["sell"].any())
         self.assertGreaterEqual(res["buy_conf"].iloc[-1], 60)
-        sigs = pine_port.generate(df, "vwap_ema", rr=2.0)
+        sigs = vwap_ema.signals(df, rr=2.0)
         last = sigs[-1]
         self.assertEqual(last.side, "BUY")
         self.assertLess(last.stop, df["low"].iloc[-1])
@@ -65,7 +67,7 @@ class PinePortTests(unittest.TestCase):
 
     def test_cooldown_and_no_signal_without_volume_trend(self):
         flat = frame("2026-11-09 09:15", [100.0] * 80, freq="1min")
-        self.assertFalse(pine_port.vwap_ema_rejection(flat)[["buy", "sell"]].any().any())
+        self.assertFalse(vwap_ema.vwap_ema_rejection(flat)[["buy", "sell"]].any().any())
 
     def test_orb_one_signal_per_side_per_day(self):
         closes = [102, 101, 103] + [104, 106, 107, 105, 99, 98, 106]
@@ -86,8 +88,14 @@ class PinePortTests(unittest.TestCase):
     def test_latest_signals_ignore_unfinished_bar(self):
         df = uptrend_with_rejection()
         last_close = df.index[-1] + timedelta(minutes=1)
-        self.assertTrue(pine_port.latest_signals(df, ["vwap_ema"], last_close))
-        self.assertEqual(pine_port.latest_signals(df, ["vwap_ema"], last_close - timedelta(seconds=30)), [])
+        with mock.patch.dict(pine_port._GENERATORS, {"vwap_ema": vwap_ema.signals}):
+            self.assertTrue(pine_port.latest_signals(df, ["vwap_ema"], last_close))
+            self.assertEqual(pine_port.latest_signals(df, ["vwap_ema"], last_close - timedelta(seconds=30)), [])
+
+    def test_archived_strategies_are_not_live(self):
+        self.assertEqual(list(pine_port.STRATEGIES), ["orb"])
+        with self.assertRaises(ValueError):
+            pine_port.generate(uptrend_with_rejection(), "vwap_ema")
 
 
 class RegimeTests(unittest.TestCase):
@@ -293,7 +301,8 @@ class ScannerIntegrationTests(unittest.TestCase):
                 return last_close.replace(tzinfo=tz) if tz else last_close
         scanner_mod.datetime = FrozenNow
         try:
-            sigs = self._scanner("tag", ["vwap_ema"])._scan_symbol("TEST")
+            with mock.patch.dict(pine_port._GENERATORS, {"vwap_ema": vwap_ema.signals}):
+                sigs = self._scanner("tag", ["vwap_ema"])._scan_symbol("TEST")
             self.assertEqual([s.signal for s in sigs], ["BUY"])
             self.assertTrue(any(r.startswith("Regime: Trending up") for r in sigs[0].reasons))
             self.assertEqual(self._scanner("off", [])._scan_symbol("TEST"), [])

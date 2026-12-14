@@ -194,3 +194,14 @@ def scan(df: pd.DataFrame, p: Optional[PdhParams] = None) -> tuple[List[Setup], 
     return setups, trades, rejected
 
 
+def signals(df: pd.DataFrame, rr: float = 2.0, orb_minutes: int = 15) -> list:
+    """The scanner-style signals the bot used to emit for PDH breakouts (rr and orb_minutes unused)."""
+    from strategies.pine_port import StrategySignal, bar_duration
+    dur = bar_duration(df)
+    setups, _, _ = scan(df, PdhParams.from_config())
+    out = []
+    for s in setups:
+        ts = pd.Timestamp(s.breakout_time)
+        out.append(StrategySignal(s.breakout_time, (ts + dur).to_pydatetime(), "pdh", "BUY", s.trigger,
+                                  s.stop, s.target, 70.0, list(s.reasons)))
+    return out

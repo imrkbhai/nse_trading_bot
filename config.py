@@ -74,7 +74,8 @@ class Config:
     REGIME_ADX_RANGE: float = float(os.getenv("REGIME_ADX_RANGE", "18"))
     REGIME_VIX_HIGH: float = float(os.getenv("REGIME_VIX_HIGH", "20"))
 
-    # Python ports of the Pine indicators run by the equity scanner (comma list): vwap_ema, orb
+    # Python ports of the Pine indicators run by the equity scanner (comma list): orb
+# (vwap_ema and pdh were archived to tools/ after losing money in the backtest)
     PINE_STRATEGIES: str = os.getenv("PINE_STRATEGIES", "").strip()
     PINE_RR: float = float(os.getenv("PINE_RR", "2.0"))
     PINE_ORB_MINUTES: int = int(os.getenv("PINE_ORB_MINUTES", "15"))
