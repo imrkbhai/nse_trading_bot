@@ -174,6 +174,9 @@ def register(app, ctx):
             # Embedded sections live in shadow roots, so only the top-level page gets the shared nav.
             nav = render_template("_nav.html")
             html = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + nav, html, count=1, flags=re.IGNORECASE)
+            # Hide upstream's Live prices source bar and disclaimer strip (prices stay on the free feed).
+            html = re.sub(r"(</head>)", "<style>#top{display:none!important}</style>\\1", html, count=1,
+                          flags=re.IGNORECASE)
         return Response(html, mimetype="text/html")
 
     @app.route("/api/market-lab/upstream/<path:api_path>", methods=["GET", "POST"])

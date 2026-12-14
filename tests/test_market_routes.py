@@ -180,7 +180,7 @@ class MarketRouteTests(unittest.TestCase):
             def request(self, method, path, **kw):
                 calls.append((method, path, kw))
                 if path == "/index.html":
-                    return FakeResp('<html><body><div id="smart-host"></div><script>'
+                    return FakeResp('<html><head></head><body><div id="smart-host"></div><script>'
                                     'new EventSource("/api/rt/stream"); mount("smart-host", "/smart.html");'
                                     "</script><p>Free data · delayed</p></body></html>")
                 return FakeResp('{"ready": true}', ctype="application/json")
@@ -192,6 +192,7 @@ class MarketRouteTests(unittest.TestCase):
             self.assertIn('"/api/market-lab/upstream/rt/stream"', html)
             self.assertIn('"/market-lab/smart.html"', html)
             self.assertIn("Free data · delayed", html)
+            self.assertIn("#top{display:none!important}", html)    # Live prices bar + disclaimer hidden
             self.assertEqual(html.count('id="gnBar"'), 1)
             self.assertIn('gn-active" role="menuitem" href="/market-lab"', html)
             self.assertEqual(self.client.get("/market-lab/evil.html").status_code, 404)
