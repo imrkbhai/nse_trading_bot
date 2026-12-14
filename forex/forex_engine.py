@@ -22,6 +22,8 @@ from typing import List, Optional, Tuple
 
 import pandas as pd
 
+from indicators import technical
+
 logger = logging.getLogger(__name__)
 
 # ── Tuning constants ──────────────────────────────────────────────────────────
@@ -149,11 +151,7 @@ class ForexEngine:
     @staticmethod
     def _atr(df: pd.DataFrame, period: int = ATR_PERIOD) -> float:
         """Average True Range over the last `period` bars."""
-        h = df["high"]
-        l = df["low"]
-        c = df["close"].shift(1)
-        tr = pd.concat([(h - l), (h - c).abs(), (l - c).abs()], axis=1).max(axis=1)
-        return float(tr.iloc[-period:].mean())
+        return technical.atr_mean(df["high"], df["low"], df["close"], period)
 
     @staticmethod
     def _find_fvg(

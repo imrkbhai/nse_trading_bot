@@ -20,6 +20,9 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from indicators import technical
+from indicators.technical import ema, rma  # noqa: F401  (re-exported: strategies.regime imports ema from here)
+
 SESSION_OPEN = time(9, 15)
 
 
@@ -55,22 +58,12 @@ def drop_unfinished(df: pd.DataFrame, now_ist: datetime) -> pd.DataFrame:
 
 # ── Pine built-ins ───────────────────────────────────────────────────────────
 
-def rma(s: pd.Series, n: int) -> pd.Series:
-    return s.ewm(alpha=1.0 / n, adjust=False).mean()
-
-
-def ema(s: pd.Series, n: int) -> pd.Series:
-    return s.ewm(span=n, adjust=False).mean()
-
-
 def true_range(df: pd.DataFrame) -> pd.Series:
-    prev = df["close"].shift(1)
-    tr = pd.concat([df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()], axis=1).max(axis=1)
-    return tr.fillna(df["high"] - df["low"])
+    return technical.true_range(df["high"], df["low"], df["close"])
 
 
 def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
-    return rma(true_range(df), n)
+    return technical.atr(df["high"], df["low"], df["close"], n)
 
 
 def dmi(df: pd.DataFrame, n: int = 14):

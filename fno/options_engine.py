@@ -31,6 +31,7 @@ import pandas as pd
 import pytz
 
 from fno.smc_context import summarize_smc_context
+from indicators import technical
 
 logger = logging.getLogger(__name__)
 IST = pytz.timezone("Asia/Kolkata")
@@ -547,14 +548,7 @@ class OptionsEngine:
 
     @staticmethod
     def _atr(df: pd.DataFrame, period: int = 14) -> float:
-        if len(df) < 2:
-            return float(df["high"].iloc[-1] - df["low"].iloc[-1])
-        h = df["high"].values[-period - 1:]
-        l = df["low"].values[-period - 1:]
-        c = df["close"].values[-period - 1:]
-        pc = np.roll(c, 1); pc[0] = c[0]
-        tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
-        return float(tr[-min(period, len(tr)):].mean())
+        return technical.atr_mean(df["high"], df["low"], df["close"], period)
 
     def _sig(
         self,

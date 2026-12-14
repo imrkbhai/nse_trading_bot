@@ -61,6 +61,8 @@
   .cue-tally { font-size: .75rem; font-weight: 700; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border); }
   .cue-tally.on { color: var(--green); border-color: rgba(63,185,80,.5); background: rgba(63,185,80,.1); }
   .cue-tally.off { color: var(--red); border-color: rgba(248,81,73,.5); background: rgba(248,81,73,.1); }
+  .smi-bar { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--red), var(--border) 50%, var(--green)); }
+  .smi-bar div { position: absolute; top: -4px; width: 3px; height: 16px; background: var(--text); border-radius: 2px; display: none; }
 </style>
 </head>
 <body>
@@ -95,6 +97,16 @@
     </div>
     <div class="cue-grid" id="cues"><div class="muted">Loading…</div></div>
     <div class="muted mt-2" id="cuesNote">Green = supportive for Indian equities, red = adverse (a rise in yields, the dollar, VIX, crude or USD/INR counts as adverse). Context only, not a trade signal.</div>
+  </div>
+
+  <div class="panel mb-3" id="smiPanel">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div class="section-title mb-0">🧭 Smart Money Index</div>
+      <div class="d-flex align-items-center gap-2"><span class="cue-tally" id="smiTally">—</span></div>
+    </div>
+    <div class="smi-bar mb-2"><div id="smiMark"></div></div>
+    <div class="cue-grid" id="smiParts"><div class="muted">Loading…</div></div>
+    <div class="muted mt-2" id="smiNote">One 0–100 score (50 = neutral) blending FII cash 30%, DII cash 20%, PCR 15%, VIX 10%, FII index-futures long % 15% and NIFTY 50 breadth 10%. Weights are a rule of thumb, not fitted; missing inputs are left out. Context only, not a trade signal.</div>
   </div>
 
   <div class="row g-3 mb-3">
@@ -251,6 +263,35 @@ async function loadCues() {
 }
 loadCues();
 setInterval(() => { if (!document.hidden) loadCues(); }, 60000);
+
+// ── Smart Money Index ─────────────────────────────────────────────────
+const SMI_NAMES = {fii_cash: 'FII cash', dii_cash: 'DII cash', pcr: 'PCR', vix: 'India VIX', fii_futures: 'FII index futures', breadth: 'Breadth'};
+async function loadSmartMoney() {
+  try {
+    const r = await fetch('/api/market/smart-money', {cache: 'no-store'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    const tally = document.getElementById('smiTally');
+    tally.className = 'cue-tally' + (d.score >= 60 ? ' on' : d.score != null && d.score <= 40 ? ' off' : '');
+    tally.textContent = d.score == null ? d.label : `${d.label} · ${num(d.score, 1)} / 100`;
+    const mark = document.getElementById('smiMark');
+    mark.style.display = d.score == null ? 'none' : 'block';
+    if (d.score != null) mark.style.left = `calc(${d.score}% - 1px)`;
+    const cards = (d.parts || []).map(p => {
+      const eff = p.score >= 55 ? 'supportive' : p.score <= 45 ? 'adverse' : '';
+      return `<div class="cue ${eff}" title="Weight ${Math.round(p.effective_weight * 100)}% · as of ${esc(p.as_of || '')}">
+        <div class="nm">${esc(SMI_NAMES[p.key] || p.key)}</div>
+        <div class="px">${num(p.score, 0)}</div>
+        <div class="ch muted">${esc(p.detail)}${p.as_of && p.as_of !== 'live' ? ` · ${esc(p.as_of)}` : ''}</div></div>`;
+    });
+    (d.missing || []).forEach(k => cards.push(`<div class="cue"><div class="nm">${esc(SMI_NAMES[k] || k)}</div><div class="px muted">—</div><div class="ch muted">unavailable, left out</div></div>`));
+    document.getElementById('smiParts').innerHTML = cards.join('');
+  } catch (e) {
+    document.getElementById('smiParts').innerHTML = `<div class="muted">Smart Money Index unavailable: ${esc(e.message)}</div>`;
+  }
+}
+loadSmartMoney();
+setInterval(() => { if (!document.hidden) loadSmartMoney(); }, 120000);
 </script>
 </body>
 </html>

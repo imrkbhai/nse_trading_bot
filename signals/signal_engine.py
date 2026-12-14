@@ -13,6 +13,7 @@ from typing import Dict, List, Literal, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from indicators import technical
 from signals.confidence_scorer import ConfidenceScorer
 
 logger = logging.getLogger(__name__)
@@ -49,36 +50,12 @@ class Signal:
 # ── Core helpers ──────────────────────────────────────────────────────────────
 
 def _atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) -> np.ndarray:
-    prev = np.roll(close, 1); prev[0] = close[0]
-    tr = np.maximum(high - low, np.maximum(np.abs(high - prev), np.abs(low - prev)))
-    out = np.zeros_like(tr)
-    out[0] = tr[0]
-    alpha = 1.0 / period
-    for i in range(1, len(tr)):
-        out[i] = alpha * tr[i] + (1 - alpha) * out[i - 1]
-    return out
+    return technical.atr(pd.Series(high), pd.Series(low), pd.Series(close), period).to_numpy()
 
 
-def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    delta = close.diff()
-    gain  = delta.clip(lower=0)
-    loss  = (-delta).clip(lower=0)
-    ag = gain.ewm(com=period - 1, min_periods=period).mean()
-    al = loss.ewm(com=period - 1, min_periods=period).mean()
-    return 100 - 100 / (1 + ag / (al + 1e-10))
-
-
-def _vwap(high: pd.Series, low: pd.Series,
-          close: pd.Series, volume: pd.Series) -> pd.Series:
-    tp  = (high + low + close) / 3
-    cum = (tp * volume).cumsum()
-    vol = volume.cumsum()
-    return cum / vol.replace(0, np.nan)
-
-
-def _vol_ratio(volume: pd.Series, period: int = 20) -> pd.Series:
-    avg = volume.rolling(period, min_periods=1).mean()
-    return volume / (avg + 1)
+_rsi = technical.rsi
+_vwap = technical.vwap
+_vol_ratio = technical.volume_ratio
 
 
 def _session_vwap(df: pd.DataFrame) -> float:

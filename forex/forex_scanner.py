@@ -26,6 +26,32 @@ logger = logging.getLogger(__name__)
 # How many recent 5-min bars to scan for Pullback Sniper entries
 _PS_LOOKBACK_BARS = 3   # 3 bars = 15-min window — catches signals missed between cycles
 SIGNALS_FILE = Path(__file__).resolve().parent.parent / "db" / "forex_signals.json"
+_BAR = {"Pullback Sniper": pd.Timedelta(minutes=5), "BOS+FVG": pd.Timedelta(minutes=15)}
+
+
+def resolve_outcome(signal: dict, d5: pd.DataFrame) -> dict:
+    """First level touched after the signal candle closed: {"status": "TP"|"SL"|"OPEN", ...}.
+
+    Uses the 5-minute candles that start after the signal bar has closed. A candle that touches both
+    the stop and the target counts as SL, since its order inside the candle is unknown.
+    """
+    try:
+        side, target, stop = signal["signal"], float(signal["target"]), float(signal["stop_loss"])
+        start = pd.Timestamp(signal["time"])
+    except (KeyError, TypeError, ValueError):
+        return {"status": "OPEN"}
+    start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+    idx = d5.index.tz_localize("UTC") if d5.index.tz is None else d5.index.tz_convert("UTC")
+    mask = idx >= start + _BAR.get(signal.get("model"), pd.Timedelta(minutes=5))
+    after, after_idx = d5[mask], idx[mask]
+    for ts, high, low in zip(after_idx, after["high"].to_numpy(), after["low"].to_numpy()):
+        hit_stop = low <= stop if side == "BUY" else high >= stop
+        hit_target = high >= target if side == "BUY" else low <= target
+        if hit_stop or hit_target:
+            status = "SL" if hit_stop else "TP"
+            return {"status": status, "time": ts.isoformat(), "price": stop if hit_stop else target}
+    checked = after_idx[-1].isoformat() if len(after_idx) else None
+    return {"status": "OPEN", "checked_through": checked}
 
 
 class ForexScanner:
@@ -115,6 +141,22 @@ class ForexScanner:
     def _iso_utc(ts) -> str:
         ts = pd.Timestamp(ts)
         return (ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")).isoformat()
+
+    def _update_outcomes(self, ticker: str, d5: pd.DataFrame) -> None:
+        """Mark this ticker's open signals TP / SL from the 5-minute candles after each signal."""
+        if d5 is None or d5.empty:
+            return
+        changed = False
+        with self._lock:
+            for s in self._signals:
+                if s.get("ticker") != ticker or (s.get("outcome") or {}).get("status") in ("TP", "SL"):
+                    continue
+                result = resolve_outcome(s, d5)
+                if result["status"] != (s.get("outcome") or {}).get("status"):
+                    s["outcome"] = result
+                    changed = True
+            if changed:
+                self._save_signals()
 
     def backfill(self, hours: int = 24, window: int = 600) -> int:
         """Replay both engines over the last ``hours`` so signals that fired before a restart show up."""
@@ -247,6 +289,7 @@ class ForexScanner:
                                 f"[PS] {meta['icon']} {name} {sig_ps.signal} "
                                 f"@ {sig_ps.price:.5g}  conf={sig_ps.confidence:.0f}%{bars_ago_label}"
                             )
+                self._update_outcomes(ticker, df_5m_ps)
 
             except Exception as exc:
                 logger.error(f"ForexScanner error for {name}: {exc}")

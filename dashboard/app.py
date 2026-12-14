@@ -704,6 +704,17 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
             logger.exception("Global cues unavailable")
             return jsonify({"error": f"Global cues unavailable: {exc}"}), 502
 
+    @app.route("/api/market/smart-money")
+    def api_market_smart_money():
+        from market.nse_participants import ParticipantOIService
+        from market.smart_money import gather
+        india = _service("india", _new_india_market)
+        return jsonify(gather(
+            context=lambda: _service("context", _new_context).snapshot(),
+            participants=lambda: _service("participant_oi", ParticipantOIService).history(2),
+            heatmap=lambda: _service("heatmap", lambda: _new_heatmap(india)).snapshot(),
+        ))
+
     @app.route("/heatmap")
     def heatmap_page():
         return render_template("heatmap.html")

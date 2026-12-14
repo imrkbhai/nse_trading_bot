@@ -45,6 +45,9 @@
   .r-STRONG_SELL { background: rgba(255,82,82,.22); color: var(--red); }
   .sigtag { font-size: .7rem; font-weight: 700; border-radius: 4px; padding: 2px 8px; }
   .sigtag.BUY { background: #0d2b1a; color: var(--green); } .sigtag.SELL { background: #2b0d0d; color: var(--red); }
+  .hit { font-size: .72rem; font-weight: 700; border-radius: 4px; padding: 2px 8px; white-space: nowrap; }
+  .hit.tp { background: #0d2b1a; color: var(--green); } .hit.sl { background: #2b0d0d; color: var(--red); }
+  .hit.open { color: var(--muted); border: 1px solid #30363d; font-weight: 600; }
 
   .tab-btn { font-size: .78rem; padding: 3px 10px; }
 
@@ -99,12 +102,12 @@
 
   <div class="panel p-0 overflow-hidden">
     <div class="d-flex justify-content-between align-items-center px-3 pt-3">
-      <div class="section-title mb-2">Scanner Signals (last 24 h)</div>
-      <span class="muted mb-2">Gold signals are computed on COMEX futures (GC=F) candles</span>
+      <div class="section-title mb-2">Scanner Signals (last 24 h · confidence ≥ 80%)</div>
+      <span class="muted mb-2"><span id="sigHidden"></span>Gold signals are computed on COMEX futures (GC=F) candles</span>
     </div>
     <table class="table table-dark sig-table">
-      <thead><tr><th>Time (IST)</th><th>Symbol</th><th>Model</th><th>Signal</th><th>Price</th><th>Target</th><th>Stop</th><th>Conf.</th><th>Reasons</th></tr></thead>
-      <tbody id="sigBody"><tr><td colspan="9" class="muted text-center py-4">No signals yet — scanner runs every 5 min</td></tr></tbody>
+      <thead><tr><th>Time (IST)</th><th>Symbol</th><th>Model</th><th>Signal</th><th>Price</th><th>Target</th><th>Stop</th><th>Conf.</th><th title="Which level price reached first after the signal candle closed (5-minute candles; a candle touching both counts as SL)">SL / TP hit</th><th>Reasons</th></tr></thead>
+      <tbody id="sigBody"><tr><td colspan="10" class="muted text-center py-4">No signals yet — scanner runs every 5 min</td></tr></tbody>
     </table>
   </div>
 
@@ -250,7 +253,18 @@ async function loadLive() {
 
 async function loadSignals() {
   try {
-    const data = await (await fetch('/api/forex/signals')).json();
+    const all = await (await fetch('/api/forex/signals')).json();
+    const MIN_CONF = 80;
+    const data = all.filter(s => Number(s.confidence) >= MIN_CONF);
+    const hidden = all.length - data.length;
+    document.getElementById('sigHidden').textContent = hidden ? `${hidden} signal${hidden === 1 ? '' : 's'} under ${MIN_CONF}% hidden · ` : '';
+    const outcome = (s, d) => {
+      const o = s.outcome || {};
+      const at = o.time ? new Date(o.time).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'}) : '';
+      if (o.status === 'TP') return `<span class="hit tp" title="Target ${fmt(o.price, d)} reached at ${esc(at)} IST">🎯 TP hit</span><div class="muted small">${esc(at)}</div>`;
+      if (o.status === 'SL') return `<span class="hit sl" title="Stop ${fmt(o.price, d)} reached at ${esc(at)} IST">🛑 SL hit</span><div class="muted small">${esc(at)}</div>`;
+      return '<span class="hit open" title="Neither the target nor the stop has been reached yet">Open</span>';
+    };
     lastSignals = {};
     data.forEach(s => {   // newest first
       const id = SCANNER_TO_ID[s.symbol];
@@ -265,9 +279,10 @@ async function loadSignals() {
         <td><span class="sigtag ${esc(s.signal)}">${esc(s.signal)}</span></td>
         <td>${fmt(s.price, d)}</td><td class="up">${fmt(s.target, d)}</td><td class="down">${fmt(s.stop_loss, d)}</td>
         <td>${s.confidence != null ? Number(s.confidence).toFixed(0) + '%' : '—'}</td>
+        <td>${outcome(s, d)}</td>
         <td style="white-space:normal;max-width:280px;font-size:.72rem;color:#aaa">${esc((s.reasons || []).join(', '))}</td>
       </tr>`;
-    }).join('') : '<tr><td colspan="9" class="muted text-center py-4">No signals yet — scanner runs every 5 min</td></tr>';
+    }).join('') : `<tr><td colspan="10" class="muted text-center py-4">No signals with confidence ≥ ${MIN_CONF}% in the last 24 h${hidden ? ` (${hidden} lower-confidence hidden)` : ''}</td></tr>`;
     renderFeatured('XAUUSD', 'XAUUSD · GOLD');
     renderFeatured('ETHUSDT', 'ETH / USDT');
   } catch (e) { /* signals are optional */ }

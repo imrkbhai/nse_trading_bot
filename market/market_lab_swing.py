@@ -31,6 +31,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from indicators import technical
+
 
 MIN_HISTORY_BARS = 260
 DEFAULT_COST_FRACTION = 0.00341
@@ -107,11 +109,11 @@ def _shift(values: np.ndarray, periods: int = 1, fill: float = np.nan) -> np.nda
 
 
 def _ema(values: np.ndarray, period: int) -> np.ndarray:
-    return pd.Series(values).ewm(span=period, adjust=False).mean().to_numpy()
+    return technical.ema(pd.Series(values), period).to_numpy()
 
 
 def _rma(values: np.ndarray, period: int) -> np.ndarray:
-    return pd.Series(values).ewm(alpha=1 / period, adjust=False).mean().to_numpy()
+    return technical.rma(pd.Series(values), period).to_numpy()
 
 
 def _truth(values: Any) -> np.ndarray:
