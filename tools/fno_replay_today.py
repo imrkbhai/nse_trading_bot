@@ -5,8 +5,8 @@ Re-fetches the day's candles for the contracts the live scanner would have
 traded and replays them through the SAME OptionsEngine, bar by bar.
 
 Usage:
-    python fno_replay_today.py                          # today
-    python fno_replay_today.py --date 2026-11-03 --date 2026-11-04
+    python tools/fno_replay_today.py                          # today
+    python tools/fno_replay_today.py --date 2026-11-03 --date 2026-11-04
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ except AttributeError:
 
 import pytz
 
+import _bootstrap  # noqa: F401  (project root on sys.path, cwd = root)
 from config import Config
 from data.fyers_client import FyersClient
 from fno.fno_scanner import FNOScanner

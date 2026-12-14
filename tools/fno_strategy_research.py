@@ -8,8 +8,8 @@ expire). Settings are chosen on the first 60% of days (in-sample) and judged on 
 (out-of-sample), which the selection never sees.
 
 Usage:
-    python fno_strategy_research.py [nifty|stocks|gold|all]   (default all)
-    python fno_strategy_research.py --orb-detail              NIFTY opening-range robustness
+    python tools/fno_strategy_research.py [nifty|stocks|gold|all]   (default all)
+    python tools/fno_strategy_research.py --orb-detail              NIFTY opening-range robustness
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ try:
 except AttributeError:
     pass
 
+import _bootstrap  # noqa: F401  (project root on sys.path, cwd = root)
 from data import tv_history
 from fno.options_engine import OptionsEngine
 

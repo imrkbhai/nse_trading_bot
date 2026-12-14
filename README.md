@@ -229,6 +229,22 @@ pytest
 
 Technical indicators (EMA, Wilder RMA/ATR, RSI, VWAP, volume ratio) live in one place, `indicators/technical.py`. The signal engine, Pine port, Market Lab swing scanner, F&O options engine and forex engine all use it, so a fix there applies everywhere.
 
+## Research tools (`tools/`)
+
+One-off research and maintenance scripts that the bot never runs. Start them from any folder as `python tools/<script>.py`; `tools/_bootstrap.py` makes the project root importable and the working directory.
+
+| Script | What it does |
+|---|---|
+| `picker_backtest.py` | Backtests the Intraday Picks score (`compare`, `intraday`, `swing`) on Fyers history |
+| `fno_backtest.py` | Day-by-day replay of the F&O options engine over recent sessions |
+| `fno_replay_today.py` | Replays F&O signals for today or given `--date`s |
+| `fno_strategy_research.py` | Intraday strategy research on NIFTY options, liquid stocks and gold (TradingView data) |
+| `kronos_eval.py` | Walk-forward check of the Kronos forecast on NIFTY 5-minute candles |
+| `backtest.py` | Old signal-engine replay; starts its own dashboard on port 5000, so stop the bot first |
+| `find_symbols.py` | One-off Fyers option-symbol lookup |
+
+`backtesting/intraday_backtest.py` (PDH/PDL/VWAP-EMA) and `research/qlib_rank.py` (Qlib training, run in `.venv-qlib`) stay in their own folders.
+
 ## Market holidays
 
 `market/nse_holidays.json` lists NSE trading holidays (2026 is included). The scanner, live-market polling, chart calendars and status strip skip these days. Add the next year's dates to the file when NSE publishes them — no restart needed.

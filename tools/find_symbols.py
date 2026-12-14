@@ -1,6 +1,5 @@
 import os, sys
-sys.path.insert(0, r'C:\Users\e108248\nse_trading_bot')
-os.chdir(r'C:\Users\e108248\nse_trading_bot')
+import _bootstrap  # noqa: F401  (project root on sys.path, cwd = root)
 from dotenv import load_dotenv; load_dotenv()
 from fyers_apiv3 import fyersModel
 fyers=fyersModel.FyersModel(client_id=os.getenv('FYERS_CLIENT_ID'),token=os.getenv('FYERS_ACCESS_TOKEN'),log_path='',is_async=False)

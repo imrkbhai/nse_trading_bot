@@ -127,7 +127,7 @@ def main():
     state.scanner = scanner
 
     # Persist signals to disk so they survive restarts and can be reconstructed
-    # by the replay tool (fno_replay_today.py).
+    # by the replay tool (tools/fno_replay_today.py).
     state.enable_persistence(fno_signals_file())
 
     # Same SQLite history as main.py, so FNO outcomes show on /performance.

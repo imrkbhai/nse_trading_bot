@@ -1,8 +1,8 @@
 """Backtest the /picks score on Fyers history (100 stocks: NIFTY 50 + MIDCAP 50).
 
-  python picker_backtest.py compare    picker BUY/SELL as live; "widening trend" vs 1 session (A) or 4 (B) ago
-  python picker_backtest.py intraday   score as a filter on a fresh 5-min VWAP+EMA20 cross (FNO-style entry)
-  python picker_backtest.py swing      daily_stock_analysis rules end-of-day, long, hold 3/5/10 days vs buy-everything
+  python tools/picker_backtest.py compare    picker BUY/SELL as live; "widening trend" vs 1 session (A) or 4 (B) ago
+  python tools/picker_backtest.py intraday   score as a filter on a fresh 5-min VWAP+EMA20 cross (FNO-style entry)
+  python tools/picker_backtest.py swing      daily_stock_analysis rules end-of-day, long, hold 3/5/10 days vs buy-everything
 
 Intraday inputs are live-equivalent: daily MAs / MACD / RSI updated with the bar's price, 5-min VWAP + EMA20,
 volume pace. Trades enter at the next bar's open, flat at 15:15. History is cached in db/research_cache.
@@ -16,8 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
+from _bootstrap import ROOT
 
 from config import Config  # noqa: E402
 from data.fyers_client import FyersClient  # noqa: E402

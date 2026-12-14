@@ -5,10 +5,10 @@ Runs its OWN web server (port 5000) — no need to run main.py alongside.
 Works 24x7, market open or closed.
 
 Usage:
-    python backtest.py                    # 50 symbols, last 15 days
-    python backtest.py --symbols 100      # more symbols
-    python backtest.py --days 30          # longer history
-    python backtest.py --loop             # repeat forever (continuous mode)
+    python tools/backtest.py                    # 50 symbols, last 15 days
+    python tools/backtest.py --symbols 100      # more symbols
+    python tools/backtest.py --days 30          # longer history
+    python tools/backtest.py --loop             # repeat forever (continuous mode)
 """
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
 import pandas as pd
+
+import _bootstrap  # noqa: F401  (project root on sys.path, cwd = root)
 
 logging.basicConfig(
     level=logging.INFO,

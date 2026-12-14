@@ -11,9 +11,9 @@ at a time per trading session, and reports:
   • Max consecutive losses (drawdown streak)
 
 Usage:
-    python fno_backtest.py                 # 30 days, ATM auto-detected
-    python fno_backtest.py --days 20       # shorter window
-    python fno_backtest.py --lots 2        # simulate 2 lots
+    python tools/fno_backtest.py                 # 30 days, ATM auto-detected
+    python tools/fno_backtest.py --days 20       # shorter window
+    python tools/fno_backtest.py --lots 2        # simulate 2 lots
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 import pytz
+
+import _bootstrap  # noqa: F401  (project root on sys.path, cwd = root)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -318,8 +320,6 @@ def main():
     parser.add_argument("--lots",  type=int, default=1,  help="Lots to simulate (default 1)")
     args = parser.parse_args()
 
-    import os
-    os.chdir(r"C:\Users\e108248\nse_trading_bot")
     from dotenv import load_dotenv; load_dotenv()
 
     from config import Config

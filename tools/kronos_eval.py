@@ -3,7 +3,7 @@
 At fixed times each session it forecasts the next hour from the bars before that time only, then
 compares with what happened. Baselines: momentum (last hour's direction) and always-long.
 
-    python kronos_eval.py [--days 15] [--samples 10] [--pred-len 12]
+    python tools/kronos_eval.py [--days 15] [--samples 10] [--pred-len 12]
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import numpy as np
 
 os.environ.setdefault("KRONOS_THREADS", str(os.cpu_count() or 4))
 
+import _bootstrap  # noqa: E402,F401  (project root on sys.path, cwd = root)
 from data.tv_history import _history  # noqa: E402
 from forecast.kronos_forecaster import LOOKBACK, UP_ODDS, sample_paths  # noqa: E402
 
