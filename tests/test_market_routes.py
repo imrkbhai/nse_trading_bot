@@ -169,6 +169,8 @@ class MarketRouteTests(unittest.TestCase):
         for old in ("/market-lab", "/market-lab/native"):
             self.assertEqual(self.client.get(old).headers["Location"], "/data-lab", old)
         html = self.client.get("/data-lab").get_data(as_text=True)
+        self.assertIn("<title>Data Lab · NSE Bot</title>", html)
+        self.assertIn("<h1>Data Lab</h1>", html)
         self.assertIn('data-tab="smart"', html)
         self.assertIn('data-tab="nse"', html)                  # former Data Lab panels, started on first open
         self.assertIn("window.startDataLab", html)
