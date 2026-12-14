@@ -109,7 +109,7 @@
     const cols = d.columns.map(c => c.key === 'market_cap_basic' ? {...c, label: 'Market cap (₹ cr)'} : c);
     $('thead').innerHTML = `<tr><th>Symbol</th><th>Sector</th>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}<th></th></tr>`;
     $('rows').innerHTML = d.rows.map(r => `<tr>
-      <td><a href="/pine-chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="${esc(r.description)}">${esc(r.symbol)}</a></td>
+      <td><a href="/chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="${esc(r.description)}">${esc(r.symbol)}</a></td>
       <td class="muted">${esc(r.sector || '')}</td>
       ${cols.map(c => `<td class="${signed.includes(c.key) ? (r[c.key] > 0 ? 'up' : r[c.key] < 0 ? 'down' : '') : ''}">${fmt(r[c.key], c.key)}</td>`).join('')}
       <td><a href="/ai-research?symbol=${encodeURIComponent(r.symbol)}&focus=company">🔎 Research</a></td></tr>`).join('')

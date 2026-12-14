@@ -157,10 +157,10 @@ function toChartSymbol(fySymbol) {
   return `${exchange}:${CHART_INDEX_NAMES[stem] || stem}`;
 }
 
-// Opens the Vela Charts page directly on its Fyers-backed NSE feed (/pine-chart is the same page as /chart).
+// Opens the Vela Charts page directly on its Fyers-backed NSE feed.
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-symbol]');
-  if (el) location.href = `/pine-chart?symbol=${encodeURIComponent(toChartSymbol(el.dataset.symbol))}&tf=5`;
+  if (el) location.href = `/chart?symbol=${encodeURIComponent(toChartSymbol(el.dataset.symbol))}&tf=5`;
 });
 
 // ── Snapshot rendering ────────────────────────────────────────────────

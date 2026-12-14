@@ -35,10 +35,6 @@ def register(app, ctx):
         # The header's "NSE BOT" tab is the Terminal; the old Signals home page is no longer shown.
         return redirect("/terminal")
 
-    @app.route("/watchlist")
-    def watchlist_page():
-        return render_template("watchlist.html")
-
     @app.route("/api/watchlist", methods=["GET", "POST", "DELETE"])
     def api_watchlist():
         if request.method == "GET":

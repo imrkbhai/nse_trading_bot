@@ -99,7 +99,7 @@ class MarketRouteTests(unittest.TestCase):
         self.assertNotIn(b'id="chart"', market_page)                  # chart panel removed
         self.assertNotIn(b"lightweight-charts", market_page)
         self.assertIn(b"Click any index or stock to open it in Charts.", market_page)
-        self.assertIn(b"location.href = `/pine-chart?symbol=", market_page)   # Fyers-backed chart, not the Wickline redirect
+        self.assertIn(b"location.href = `/chart?symbol=", market_page)   # Fyers-backed chart, not the Wickline redirect
         forex_page = self.client.get("/forex").data
         self.assertIn(b"XAUUSD", forex_page)
         self.assertNotIn(b"tvChart", forex_page)                  # chart section removed
@@ -302,8 +302,11 @@ class ChartRouteTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_legacy_pine_chart_page_loads_pinned_libraries(self):
-        html = self.client.get("/pine-chart").get_data(as_text=True)
+    def test_legacy_pine_chart_url_redirects_to_charts(self):
+        old = self.client.get("/pine-chart?symbol=NSE%3ATCS&tf=D")
+        self.assertEqual(old.status_code, 302)
+        self.assertEqual(old.headers["Location"], "/chart?symbol=NSE%3ATCS&tf=D")
+        html = self.client.get("/chart").get_data(as_text=True)
         self.assertIn("@luxalgo/vela@0.11.2", html)
         self.assertIn("@luxalgo/vela-ui@0.4.7/dist/theme.js", html)
         self.assertIn("pinets@0.13.1", html)

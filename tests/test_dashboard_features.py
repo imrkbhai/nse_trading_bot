@@ -395,7 +395,7 @@ class DashboardRouteTests(unittest.TestCase):
         root = self.client.get("/")
         self.assertEqual(root.status_code, 302)
         self.assertEqual(root.headers["Location"], "/terminal")       # the NSE BOT tab is the Terminal
-        for path in ("/performance", "/terminal", "/watchlist", "/market-lab/native"):
+        for path in ("/performance", "/terminal", "/chart", "/market-lab/native"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
@@ -418,9 +418,10 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(ai_research.status_code, 200)
         self.assertIn("Full research team", ai_research.get_data(as_text=True))
         self.assertEqual(self.client.get("/api/tradingagents/status").status_code, 200)
-        chart = self.client.get("/pine-chart").get_data(as_text=True)
+        chart = self.client.get("/chart").get_data(as_text=True)
         self.assertIn("name: 'VWAP + EMA 20'", chart)
         self.assertIn("loadSharedFavs", chart)
+        self.assertEqual(self.client.get("/watchlist").status_code, 404)   # orphan page removed; API stays
         manifest = self.client.get("/api/pine/manifest").get_json()
         self.assertIn("AI Agent Lens", [item["name"] for item in manifest])
         invalid_research = self.client.post("/api/ai-research/run", json={"symbols": "BAD/SYM"})

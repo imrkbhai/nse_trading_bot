@@ -34,7 +34,9 @@ def register(app, ctx):
 
     @app.route("/pine-chart")
     def pine_chart_page():
-        return render_template("chart.html")
+        # Old links: same page as Charts; keep the symbol/tf query.
+        qs = request.query_string.decode()
+        return redirect("/chart" + (f"?{qs}" if qs else ""))
 
     @app.route("/api/chart/symbols")
     def api_chart_symbols():

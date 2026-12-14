@@ -135,7 +135,7 @@
     try {
       const r = await api(`/api/research/batches/${current}/reports/${encodeURIComponent(sym)}`);
       $('report').innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:6px 0">${esc(r.symbol)}</h2>
-          <span class="muted">${when(r.completed_at)} · <a href="/pine-chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" style="color:var(--blue)">chart</a></span></div>
+          <span class="muted">${when(r.completed_at)} · <a href="/chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" style="color:var(--blue)">chart</a></span></div>
         ${r.notice ? `<div class="status pending">${esc(r.notice)}</div>` : ''}
         <pre class="answer">${esc(r.answer)}</pre>
         ${(r.sources || []).length ? `<h2>Sources</h2><ol class="sources">${r.sources.map(s => `<li>${esc(typeof s === 'string' ? s : JSON.stringify(s))}</li>`).join('')}</ol>` : ''}

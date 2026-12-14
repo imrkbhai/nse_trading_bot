@@ -119,7 +119,7 @@
     $('rankCount').textContent = `· showing ${upper.length} of ${ranking.length} stocks above the 50th percentile`;
     $('rows').innerHTML = list.map(r => `<tr>
       <td>${r.rank}</td>
-      <td><a href="/pine-chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="Open in Charts">${esc(r.symbol)}</a></td>
+      <td><a href="/chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="Open in Charts">${esc(r.symbol)}</a></td>
       <td>${Number(r.score).toFixed(4)}</td>
       <td><span class="bar" style="width:${Math.max(2, r.percentile * 0.6)}px"></span> ${r.percentile}</td>
       <td>${Number(r.close).toLocaleString('en-IN', {maximumFractionDigits: 2})}</td>

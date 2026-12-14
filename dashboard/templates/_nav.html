@@ -69,7 +69,7 @@
   </div>
   {%- else %}
   {%- set href, label, icon = item %}
-  <a class="gn-link{% if request.path == href or (href == "/chart" and request.path == "/pine-chart") or (href == "/market" and request.path == "/heatmap") %} gn-active{% endif %}{% if not icon %} gn-text{% endif %}" href="{{ href }}" title="{{ label }}">{% if icon %}<i class="bi {{ icon }}"></i> {% endif %}<span>{{ label }}</span></a>
+  <a class="gn-link{% if request.path == href or (href == "/market" and request.path == "/heatmap") %} gn-active{% endif %}{% if not icon %} gn-text{% endif %}" href="{{ href }}" title="{{ label }}">{% if icon %}<i class="bi {{ icon }}"></i> {% endif %}<span>{{ label }}</span></a>
   {%- endif %}
   {%- endfor %}
   <div class="gn-status">
