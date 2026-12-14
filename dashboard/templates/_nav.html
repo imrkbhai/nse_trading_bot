@@ -13,6 +13,7 @@
     ("/ai-research", "AI Research", "bi-stars"),
     ("/screener", "AI Screener", "bi-funnel"),
     ("/data-lab", "Data Lab", "bi-database"),
+    ("/market-lab", "Market Lab", "bi-clipboard-data"),
     ("/fii-dii", "FII/DII", "bi-bar-chart-line"),
     ("/performance", "Performance", "bi-trophy"),
     ("/qlib", "Qlib Ranking", "bi-cpu"),
@@ -20,7 +21,7 @@
   ("/forex", "Forex", "bi-globe2"),
   ("/chart", "Charts", "bi-graph-up"),
 ] -%}
-{%- set gn_path = request.path %}
+{%- set gn_path = "/market-lab" if request.path.startswith("/market-lab") else request.path %}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
 <style>
   .gn-bar { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 12px;

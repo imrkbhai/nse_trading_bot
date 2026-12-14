@@ -165,22 +165,57 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(scan.status_code, 202)
         self.assertTrue(self.data_lab.pattern_scan_started)
 
-    def test_market_lab_is_part_of_data_lab_and_proxy_is_gone(self):
-        for old in ("/market-lab", "/market-lab/native"):
-            self.assertEqual(self.client.get(old).headers["Location"], "/data-lab", old)
+    def test_market_lab_serves_upstream_ui_through_the_proxy(self):
+        class FakeResp:
+            def __init__(self, text="", status=200, ctype="text/html"):
+                self.content, self.status_code = text.encode(), status
+                self.headers = {"Content-Type": ctype}
+
+        calls = []
+
+        class FakeLab:
+            def ensure(self):
+                pass
+
+            def request(self, method, path, **kw):
+                calls.append((method, path, kw))
+                if path == "/index.html":
+                    return FakeResp('<html><body><div id="smart-host"></div><script>'
+                                    'new EventSource("/api/rt/stream"); mount("smart-host", "/smart.html");'
+                                    "</script><p>Free data · delayed</p></body></html>")
+                return FakeResp('{"ready": true}', ctype="application/json")
+
+        self.assertEqual(self.client.get("/market-lab").headers["Location"], "/market-lab/")
+        self.assertEqual(self.client.get("/market-lab/native").headers["Location"], "/data-lab")
+        with patch("dashboard.routes.market.get_market_lab", return_value=FakeLab()):
+            html = self.client.get("/market-lab/").get_data(as_text=True)
+            self.assertIn('"/api/market-lab/upstream/rt/stream"', html)
+            self.assertIn('"/market-lab/smart.html"', html)
+            self.assertIn("Free data · delayed", html)
+            self.assertEqual(html.count('id="gnBar"'), 1)
+            self.assertIn('gn-active" role="menuitem" href="/market-lab"', html)
+            self.assertEqual(self.client.get("/market-lab/evil.html").status_code, 404)
+            status = self.client.get("/api/market-lab/upstream/status?scope=x")
+            self.assertEqual(status.get_json(), {"ready": True})
+            self.assertEqual(calls[-1][1], "/api/status")
+            ok = self.client.post("/api/market-lab/upstream/rt/mode", json={"mode": "free"},
+                                  headers={"X-Requested-With": "marketlab"})
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(calls[-1][2]["headers"]["X-Requested-With"], "marketlab")
+            foreign = self.client.post("/api/market-lab/upstream/rt/keys", json={},
+                                       headers={"Origin": "https://evil.example"})
+            self.assertEqual(foreign.status_code, 403)
+            remote = self.client.get("/api/market-lab/upstream/status",
+                                     environ_overrides={"REMOTE_ADDR": "192.168.1.50"})
+            self.assertEqual(remote.status_code, 403)
+
+    def test_data_lab_still_has_its_tabs(self):
         html = self.client.get("/data-lab").get_data(as_text=True)
         self.assertIn("<title>Data Lab · NSE Bot</title>", html)
-        self.assertIn("<h1>Data Lab</h1>", html)
-        self.assertIn('data-tab="smart"', html)
-        self.assertIn('data-tab="nse"', html)                  # former Data Lab panels, started on first open
-        self.assertIn("window.startDataLab", html)
-        self.assertNotIn("market-lab-upstream", html)
-        for gone in ("/market-lab-upstream", "/market-lab/smart.html", "/api/market-lab/upstream/status"):
-            self.assertEqual(self.client.get(gone).status_code, 404, gone)
+        self.assertIn('data-tab="nse"', html)
 
     def test_native_company_notes_use_vendored_research(self):
-        source = type("FakeMarketLab", (), {
-            "dispatch_api": lambda self, path, params: {
+        report_json = {
                 "sym": "TCS",
                 "name": "Tata Consultancy Services",
                 "built": 1760000000,
@@ -194,15 +229,13 @@ class MarketRouteTests(unittest.TestCase):
                 "swot": {"Strengths": ["Profitable"], "Weaknesses": ["Slow growth"],
                          "Threats": ["Currency risk"]},
                 "sources": ["NSE filings"],
-            },
-        })()
+        }
 
         invalid = self.client.get("/api/market-lab/research?symbol=../TCS")
         self.assertEqual(invalid.status_code, 400)
-        with patch("dashboard.routes.market.start_market_lab_source", return_value=source), patch(
-            "dashboard.routes.market.market_lab_startup_error", return_value=None
-        ):
+        with patch("dashboard.routes.market.market_lab_get", return_value=report_json) as get:
             response = self.client.get("/api/market-lab/research?symbol=tcs&fresh=1")
+        self.assertEqual(get.call_args.args[:2], ("/api/research", {"sym": "TCS", "fresh": "1"}))
         self.assertEqual(response.status_code, 200)
         report = response.get_json()
         self.assertEqual(report["company"], "Tata Consultancy Services")

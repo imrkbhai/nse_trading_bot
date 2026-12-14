@@ -166,12 +166,14 @@ def build_summary():
     nt = S.nifty_table()
     regime = [[str(k), bool(nt.c.get(k, np.nan) > nt.sma200.get(k, np.nan))] for k in e.dropna().index]
     skipped = t[(t.strat == CAND["strat"]) & (t.exit == CAND["exit"]) & ~t.mkt_up & (pd.to_datetime(t.d_in) >= pd.Timestamp(start))]
+    e_nf, _ = P.simulate(t[(t.strat == CAND["strat"]) & (t.exit == CAND["exit"])], O, C, k=CAND["k"], start=start)   # same system, no market filter
     def curve(x):
         x = x.dropna()
         return [[str(k), round(float(v / x.iloc[0] * 100), 2)] for k, v in x.items()]
     out = {"built": pd.Timestamp.now().isoformat(timespec="minutes"), "cost_pct": round(S.COST * 100, 3), "stocks": int(t.sym.nunique()),
-           "trades": int(len(t)), "strategies": working, "removed": removed, "profile": profile, "best_stocks": best, "candidate": {**CAND, "metrics": P.metrics(e.copy()), "nifty": P.metrics(nb.copy()),
+           "trades": int(len(t)), "strategies": working, "removed": removed, "profile": profile, "best_stocks": best, "cls_mtime": (M.DATA / "classification.json").stat().st_mtime if (M.DATA / "classification.json").exists() else 0, "candidate": {**CAND, "metrics": P.metrics(e.copy()), "nifty": P.metrics(nb.copy()),
            "ew": P.metrics(ew.copy()), "curve": curve(e), "regime": regime, "skipped": {"n": int(len(skipped)), "avg": round(float(skipped.net.mean()), 2) if len(skipped) else None},
+           "nofilter": P.metrics(e_nf.copy()),
            "curve_nifty": curve(nb), "curve_ew": curve(ew), "trades": int(len(log)),
            "win": round(float((log.pnl > 0).mean() * 100), 1) if len(log) else None},
            "robust": []}
@@ -195,7 +197,7 @@ def stock_profile(t):
     out = {}
     for col, title in (("sector", "Sector"), ("size", "Company size"), ("liq", "Liquidity"), ("vol", "Base width"), ("rsb", "Strength vs Nifty (3 months)")):
         g = v.groupby(col, observed=True).agg(n=("net", "size"), avg=("net", "mean"), win=("net", lambda x: (x > 0).mean() * 100))
-        g = g[g.n >= (25 if col == "sector" else 40)].sort_values("avg", ascending=False)
+        g = g[(g.n >= (25 if col == "sector" else 40)) & ~g.index.astype(str).isin(["Other", "Unknown"])].sort_values("avg", ascending=False)
         out[title] = [{"k": str(k), "n": int(r.n), "avg": round(float(r.avg), 2), "win": round(float(r.win), 1)} for k, r in g.iterrows()]
     s = v.groupby("sym").agg(n=("net", "size"), avg=("net", "mean"), tot=("net", "sum"), win=("net", lambda x: (x > 0).mean() * 100))
     s = s[s.n >= 4].sort_values(["avg"], ascending=False).head(40)
@@ -209,12 +211,13 @@ def summary():
         s = json.loads(OUT.read_text())
     except Exception:
         s = {"error": "run: python -m lab.setup"}
-    # on a fresh install the backtest runs before the company classification exists: redo the stock profile once it does
-    prof = s.get("profile") or {}
-    if prof and all(r.get("k") in ("Other", "Unknown") for r in (prof.get("Sector", []) + prof.get("Company size", []))) \
-            and (M.DATA / "classification.json").exists():
+    # the company classification (sector, size) is built in the background, a few stocks at a time: whenever it has
+    # grown since the stock profile was made, redo the profile so "Other" / "Unknown" do not stay on the page
+    cp = M.DATA / "classification.json"
+    if s.get("profile") is not None and cp.exists() and cp.stat().st_mtime > (s.get("cls_mtime") or 0) + 60:
         try:
             s["profile"], s["best_stocks"] = stock_profile(pd.read_pickle(B.ROOT.parent / "swing_trades.pkl"))
+            s["cls_mtime"] = cp.stat().st_mtime
             OUT.write_text(json.dumps({k: v for k, v in s.items() if k not in ("live", "list", "exits")}, default=float))
         except Exception:
             pass

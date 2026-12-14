@@ -21,6 +21,16 @@ header .sp{flex:1}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.25}}
 header a{font-size:11.5px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}
 main{padding:4px 22px 24px}
+header button.rp{font:600 11.5px Inter,system-ui,sans-serif;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;color:var(--ink);cursor:pointer}
+header button.rp.on{background:#141a26;color:#fff;border-color:#141a26}
+#rbar{display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 22px 6px;padding:8px 12px;background:#fff;border:1px solid var(--line);border-radius:10px;font-size:12px}
+#rbar.on{display:flex}
+#rbar select,#rbar button{font:600 12px Inter,system-ui,sans-serif;border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 9px;color:var(--ink);cursor:pointer}
+#rbar button.play{background:#2563eb;border-color:#2563eb;color:#fff;min-width:74px}
+#rbar input[type=range]{flex:1;min-width:160px;accent-color:#2563eb}
+#rbar .rt{font:700 13px "JetBrains Mono",monospace;min-width:52px}
+#rbar .rl{color:var(--muted);font-size:11px}
+.live.replay{color:#2563eb}
 /* index cards */
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .icard{background:var(--card);border:1px solid var(--upmid);border-radius:4px;position:relative;height:76px;overflow:hidden;cursor:pointer}
@@ -155,7 +165,17 @@ button.on{background:#eef2ff;border-color:var(--blue);color:var(--blue)}
 </head>
 <body>
 <header><h1>SMART MONEY</h1><span class="sub">Every F&amp;O stock and NIFTY, BANKNIFTY, SENSEX: displacement, structure, zones and liquidity, live</span>
-  <span class="sp"></span><a href="#sectormap" onclick="document.querySelector('#sector-host').scrollIntoView({behavior:'smooth'});return false">Sector map ↓</a><span class="live" id="live"><span class="dot"></span>LIVE · –</span></header>
+  <span class="sp"></span><button class="rp" id="rpbtn" type="button" title="Replay a past session">Replay</button><a href="#sectormap" onclick="document.querySelector('#sector-host').scrollIntoView({behavior:'smooth'});return false">Sector map ↓</a><span class="live" id="live"><span class="dot"></span>LIVE · –</span></header>
+<div id="rbar">
+  <span class="rl">Replay</span>
+  <select id="rpdate" title="Session to replay"></select>
+  <button class="play" id="rpplay" type="button">▶ Play</button>
+  <span class="rt" id="rptime">09:15</span>
+  <input type="range" id="rpslider" min="5" max="375" step="5" value="5" aria-label="Time of day">
+  <select id="rpspeed" title="Playback speed"><option value="1">1x</option><option value="2" selected>2x</option><option value="4">4x</option><option value="8">8x</option></select>
+  <button id="rplive" type="button">Back to live</button>
+  <span class="rl" id="rpnote">5-minute bars saved every evening · structure is read for the 40 stocks in the tiles</span>
+</div>
 <main>
   <div class="cards" id="cards"></div>
   <div id="stage">
@@ -183,7 +203,12 @@ const pc = (x, d = 2) => x == null ? "–" : (x > 0 ? "+" : "") + Number(x).toFi
 const C = {up: "#2f9e5f", down: "#d6455d", upL: "#9fd8b5", downL: "#f0a9b5", ink: "#141a26", blue: "#3b5bdb", grid: "#dfe3ea"};
 const NAMES = {NIFTY: "NIFTY", BANKNIFTY: "BANKNIFTY", SENSEX: "SENSEX"};
 let D = null, BY = {}, PATHS = {}, LAST_FULL = 0, H = null, G = null;
-const nowMin = () => Math.max(1, Math.min(375, Math.floor((Date.now() / 1000 + 19800) % 86400 / 60) - 555));
+// minutes since 09:15 IST; outside the session (after 15:30, overnight, pre-open, holidays) the last session is shown in full
+const clockMin = () => Math.floor((Date.now() / 1000 + 19800) % 86400 / 60) - 555;
+// replay: ?at=HH:MM shows the last session as it stood at that minute (from the per-minute paths)
+const AT_MIN = (() => { const q = new URLSearchParams(location.search).get("at") || (location.hash.match(/at=(\d\d?:\d\d)/) || [])[1]; if (!q) return null; const [h, mm] = q.split(":").map(Number); const v = h * 60 + mm - 555; return v >= 1 && v <= 375 ? v : null; })();
+let REPLAY = null;          // {date, m, playing} while a past session is being replayed
+const nowMin = () => { if (REPLAY) return Math.max(5, REPLAY.m); if (AT_MIN) return AT_MIN; const m = clockMin(); return (D && D.market && D.market !== "open") || m < 1 || m > 375 ? 375 : m; };
 
 // ---------- ladder chart: each bar a column of short dashes up to its close ----------
 function ladder(cv, bars, opt = {}) {
@@ -315,7 +340,7 @@ function draw() {
   });
   for (let m = 45; m < g.nm; m += 60) { const xx = g.X(m); x.beginPath(); x.moveTo(xx, g.T); x.lineTo(xx, g.B); x.stroke(); }
   [["09:15", 0], ["10:00", 45], ["11:00", 105], ["12:00", 165], ["13:00", 225], ["14:00", 285], ["15:00", 345]].forEach(([t, m]) => { if (m < g.nm - 20) x.fillText(t, g.X(m) - 14, g.Hs - 4); });
-  const tnow = new Date().toLocaleTimeString("en-GB", {timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit"});
+  const tnow = REPLAY ? `${String(Math.floor((Math.max(5, REPLAY.m) + 555) / 60)).padStart(2, "0")}:${String((Math.max(5, REPLAY.m) + 555) % 60).padStart(2, "0")}` : AT_MIN ? `${String(Math.floor((AT_MIN + 555) / 60)).padStart(2, "0")}:${String((AT_MIN + 555) % 60).padStart(2, "0")}` : g.nm >= 375 ? "15:30" : new Date().toLocaleTimeString("en-GB", {timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit"});
   x.fillStyle = C.ink; x.fillText(tnow, g.chartR - 16, g.Hs - 4);
   // side bar: green above zero, red below
   x.fillStyle = C.up; x.fillRect(g.L - 6, g.T, 2, y0 - g.T); x.fillStyle = C.down; x.fillRect(g.L - 6, y0, 2, g.B - y0);
@@ -494,13 +519,16 @@ function render() {
   if (H && H.type === "stock") setH({...H});
 }
 async function load() {
+  if (REPLAY) return;
   try {
     const full = Date.now() - LAST_FULL > 30000;
     const nd = await (await fetch(full ? "/api/sm/live" : "/api/sm/live?paths=0")).json();
     if (!nd.stocks || !nd.stocks.length) { $("live").innerHTML = "loading the tape (about a minute)…"; return; }
     if (full) { LAST_FULL = Date.now(); PATHS = Object.fromEntries(nd.stocks.map(s => [s.sym, s.path])); }
     const m = nowMin();
-    nd.stocks.forEach(s => { const p = (PATHS[s.sym] = PATHS[s.sym] || []); if (p.length && p.at(-1)[0] >= m) p[p.length - 1] = [p.at(-1)[0], s.from_open]; else p.push([m, s.from_open]); s.path = p; });
+    if (AT_MIN) nd.stocks.forEach(s => { const p = (PATHS[s.sym] || []).filter(([mm]) => mm <= AT_MIN); if (!p.length) return; const fo = p.at(-1)[1], k = (1 + fo / 100) / (1 + s.from_open / 100); s.ltp = +(s.ltp * k).toFixed(2); s.pct = +(((1 + s.pct / 100) * k - 1) * 100).toFixed(2); s.disp = s.from_open ? +(s.disp * fo / s.from_open).toFixed(2) : s.disp; s.from_open = fo; PATHS[s.sym] = p; });
+    if (!AT_MIN) nd.stocks.forEach(s => { const p = (PATHS[s.sym] = PATHS[s.sym] || []); if (p.length && p.at(-1)[0] >= m) p[p.length - 1] = [p.at(-1)[0], s.from_open]; else p.push([m, s.from_open]); s.path = p; });
+    if (AT_MIN) nd.stocks.forEach(s => { s.path = PATHS[s.sym] || []; });
     D = nd;
     $("live").innerHTML = (D.market === "open" ? '<span class="dot"></span>LIVE · ' : `MARKET ${esc(D.market).toUpperCase()} · `) + new Date(D.time).toLocaleTimeString("en-GB", {timeZone: "Asia/Kolkata"}) + (D.errors ? ' <span class="down">· retrying</span>' : "");
     if (!document.querySelector("#modal[style*=flex]")) render();
@@ -541,6 +569,7 @@ requestAnimationFrame(fxLoop);
 // ---------- real-time: Angel One ticks every 250 ms move prices, ranks, sectors and the open chart ----------
 let RTD = false;
 window.addEventListener("rt", e => {
+  if (REPLAY) return;
   const ch = e.detail;
   if (D && D.stocks) {
     const m = nowMin();
@@ -585,6 +614,60 @@ function fastRender() {
   if (H && H.type === "stock") setH({...H});
 }
 setInterval(() => { if (!RTD || !D) return; RTD = false; relist(); if (!document.querySelector("#modal[style*=flex]")) fastRender(); }, 250);
+// ---------- replay: rebuild any saved session minute by minute (live ticks and polling pause meanwhile) ----------
+const hm = m => { const t = 555 + m; return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
+const dlabel = d => new Date(d + "T12:00:00+05:30").toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata"});
+let RPSEQ = 0;
+async function rpFrame(m) {
+  if (!REPLAY) return;
+  const seq = ++RPSEQ;
+  REPLAY.m = m; $("rpslider").value = m; $("rptime").textContent = hm(m);
+  $("live").className = "live replay";
+  $("live").innerHTML = `REPLAY · ${esc(dlabel(REPLAY.date))} · ${hm(m)} <span class="muted" id="rpwait">loading…</span>`;
+  try {
+    const nd = await (await fetch(`/api/sm/replay?date=${REPLAY.date}&m=${m}`)).json();
+    if (!REPLAY || seq !== RPSEQ) return;
+    if (!nd.stocks || !nd.stocks.length) { $("live").innerHTML = `REPLAY · ${esc(dlabel(REPLAY.date))} · no saved data for this session`; return; }
+    D = nd; SIG = ""; ANIM.from = {};
+    $("live").innerHTML = `REPLAY · ${esc(dlabel(REPLAY.date))} · ${hm(m)}`;
+    if (!document.querySelector("#modal[style*=flex]")) render();
+    if (REPLAY.playing && m + 5 <= 375) fetch(`/api/sm/replay?date=${REPLAY.date}&m=${m + 5}`).catch(() => {});   // warm the next frame
+  } catch (e) { $("live").textContent = "replay: server not reachable"; }
+}
+async function rpPlay() {
+  if (!REPLAY) return;
+  REPLAY.playing = !REPLAY.playing;
+  $("rpplay").textContent = REPLAY.playing ? "❚❚ Pause" : "▶ Play";
+  if (REPLAY.m >= 375 && REPLAY.playing) REPLAY.m = 0;
+  while (REPLAY && REPLAY.playing && REPLAY.m < 375) {
+    const t0 = performance.now();
+    await rpFrame(REPLAY.m + 5);
+    const wait = 1200 / (+$("rpspeed").value || 1) - (performance.now() - t0);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  }
+  if (REPLAY && REPLAY.m >= 375) { REPLAY.playing = false; $("rpplay").textContent = "▶ Play"; }
+}
+async function rpStart() {
+  const d = await (await fetch("/api/sm/replay/dates")).json();
+  if (!d.dates || !d.dates.length) { $("live").textContent = "no saved sessions to replay yet"; return; }
+  $("rpdate").innerHTML = d.dates.map(x => `<option value="${x}">${esc(dlabel(x))}</option>`).join("");
+  REPLAY = {date: d.dates[0], m: 5, playing: false};
+  $("rbar").classList.add("on"); $("rpbtn").classList.add("on");
+  $("rpplay").textContent = "▶ Play";
+  rpFrame(5);
+}
+function rpStop() {
+  REPLAY = null; RPSEQ++;
+  $("rbar").classList.remove("on"); $("rpbtn").classList.remove("on");
+  $("live").className = "live"; $("live").innerHTML = "back to live…";
+  PATHS = {}; LAST_FULL = 0; SIG = ""; load();
+}
+$("rpbtn").addEventListener("click", () => REPLAY ? rpStop() : rpStart());
+$("rplive").addEventListener("click", rpStop);
+$("rpplay").addEventListener("click", rpPlay);
+$("rpdate").addEventListener("change", e => { if (!REPLAY) return; REPLAY.date = e.target.value; REPLAY.playing = false; $("rpplay").textContent = "▶ Play"; rpFrame(5); });
+$("rpslider").addEventListener("input", e => { if (!REPLAY) return; $("rptime").textContent = hm(+e.target.value); });
+$("rpslider").addEventListener("change", e => { if (!REPLAY) return; REPLAY.playing = false; $("rpplay").textContent = "▶ Play"; rpFrame(+e.target.value); });
 new ResizeObserver(() => render()).observe($("stage"));
 load();     // the page's #hash belongs to the Sector Map below
 setInterval(load, 4000);
@@ -924,6 +1007,7 @@ function rdraw() {
 
 window.labShow = (sym, strat, tf) => { TSTRAT = strat || "candidate"; TEXIT = ""; LAY.trades = true; MSYM = sym; MTF = tf || (isIdx(sym) ? "5m" : "1d"); $("modal").style.display = "flex"; $("tip").style.display = "none"; loadChart(); clearInterval(MQ); MQ = setInterval(liveCandle, 3000); };
 window.openChart = openChart;     // tiles and cards call it from their HTML
+
 </script>
 </body>
 </html>

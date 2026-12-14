@@ -4,6 +4,7 @@ Run ./run.sh, then open http://localhost:8810.
 
 Two data engines run side by side: sm/ (the Smart Money tape) and sx/ (the Sector Map)."""
 import json
+import os
 import threading
 import time
 import urllib.parse
@@ -15,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from sm import feed as F
+from sm import replay as RP
 from sx import live as L
 from sx import market as M
 from sx import news as N
@@ -24,9 +26,10 @@ from lab import live as LV
 from lab import swing_live as SW
 from lab import research as RS
 from lab.strategies import STRATEGIES
+from lab import angel as AN
 
 ROOT = Path(__file__).resolve().parent
-PORT = 8810
+PORT = int(os.environ.get("MARKETLAB_PORT", "8810"))
 _C = {}
 
 
@@ -369,70 +372,6 @@ def tick(syms):
     return {"stocks": out, "sectors": ix, "nifty": {"v": r2(n.get("pct")), "last": n.get("last")}, "time": L.S["time"], "market": M.market_status()}
 
 
-def dispatch_api(path, q):
-    """Return an upstream API payload for either the standalone or Flask server."""
-    # Smart Money
-    if path == "/api/sm/live":
-        return F.snapshot(paths=q.get("paths", "1") == "1")
-    if path == "/api/sm/chart":
-        return F.chart(q.get("sym", "NIFTY").upper(), q.get("tf", "5m"))
-    if path == "/api/sm/quote":
-        return F.quote(q.get("sym", "NIFTY").upper())
-    # Research note under the stock chart
-    if path == "/api/research":
-        sym = q.get("sym", "").upper()
-        if not sym or sym in {"NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY"}:
-            return {"error": "indices have no company report"}
-        return RS.report(sym, fresh=q.get("fresh") == "1")
-    # Strategy Lab
-    if path == "/api/lab/trades":
-        sym = q.get("sym", "NIFTY").upper()
-        if sym not in LV.B.INDICES:
-            return SW.trades_for(sym, q.get("strat") or None, q.get("exit") or None)
-        if q.get("tf") == "1d":
-            return {"trades": [], "note": "Index: the intraday system runs on the 5m chart."}
-    if path == "/api/lab/swing":
-        return SW.summary()
-    if path == "/api/lab/trades":
-        return LV.chart_trades(
-            q.get("sym", "NIFTY").upper(),
-            q.get("tf", "5m"),
-            q.get("strat") or None,
-            q.get("trend") or None,
-            q.get("exit") or None,
-        )
-    if path == "/api/lab/summary":
-        summary = M.DATA / "lab_summary.json"
-        return {
-            **json.loads(summary.read_text()),
-            "list": list(STRATEGIES),
-        } if summary.exists() else {"error": "run python -m lab.report"}
-    if path == "/api/lab/journal":
-        return LV.journal()
-    # Sector Map
-    if path == "/api/status":
-        return {
-            "ready": bool(L.S["indices"]) and bool(U.U["cls"]),
-            "progress": U.U["progress"],
-            "time": L.S["time"],
-            "classified": len(U.U["cls"]),
-            "history": len(U.U["hist"]),
-        }
-    if path == "/api/horizon":
-        return horizon(q.get("range", "today"))
-    if path == "/api/sector":
-        return sector_view(q.get("name", "Energy"), q.get("range", "today"))
-    if path == "/api/stock":
-        return stock_view(q.get("sym", "RELIANCE"))
-    if path == "/api/search":
-        return search(q.get("q", ""))
-    if path == "/api/chart":
-        return chart(q.get("sym", "RELIANCE").upper(), q.get("tf", "5m"))
-    if path == "/api/tick":
-        return tick([s for s in q.get("syms", "").split(",") if s][:150])
-    return None
-
-
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=str(ROOT / "web"), **k)
@@ -449,13 +388,124 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        seq, quiet = -1, 0
+        try:
+            while True:
+                snap = AN.snapshot(seq)
+                if snap:
+                    seq = max(v.get("seq", 0) for v in snap.values())
+                    msg = {k: [v.get("ltp"), v.get("open"), v.get("high"), v.get("low"), v.get("prev"), v.get("vol"), v.get("t")] for k, v in snap.items()}
+                    self.wfile.write(b"data: " + json.dumps(msg).encode() + b"\n\n")
+                    self.wfile.flush()
+                    quiet = 0
+                else:
+                    if seq >= 0 and not AN.HUB:              # the feed was switched off: start again from scratch
+                        seq = -1
+                    quiet += 1
+                    if quiet % 40 == 0:                       # a heartbeat every ~10 s keeps the connection open
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                time.sleep(0.25)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+    def _local(self):
+        """Settings may be changed only by a page served from this computer (stops other websites from
+        posting to it through your browser)."""
+        host = (self.headers.get("Host") or "").split(":")[0]
+        origin = self.headers.get("Origin")
+        ok_host = host in ("localhost", "127.0.0.1")
+        ok_origin = origin is None or urlparse(origin).hostname in ("localhost", "127.0.0.1")
+        return ok_host and ok_origin and self.headers.get("X-Requested-With") == "marketlab"
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        if not self._local():
+            return self.send_json({"error": "forbidden"}, 403)
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 10000)
+            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if u.path == "/api/rt/keys":
+                AN.save_keys(body)
+                return self.send_json({"ok": True, **AN.public_status()})
+            if u.path == "/api/rt/mode":
+                AN.set_mode(body.get("mode"))
+                return self.send_json({"ok": True, **AN.public_status()})
+            if u.path == "/api/rt/forget":
+                AN.forget_keys()
+                return self.send_json({"ok": True, **AN.public_status()})
+        except ValueError as e:
+            return self.send_json({"ok": False, "error": str(e)}, 400)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": f"Something went wrong: {str(e)[:120]}"}, 500)
+        return self.send_json({"error": "not found"}, 404)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
-            payload = dispatch_api(u.path, q)
-            if payload is not None:
-                return self.send_json(payload)
+            # Smart Money
+            if u.path == "/api/sm/live":
+                return self.send_json(F.snapshot(paths=q.get("paths", "1") == "1"))
+            if u.path == "/api/sm/chart":
+                return self.send_json(F.chart(q.get("sym", "NIFTY").upper(), q.get("tf", "5m")))
+            if u.path == "/api/sm/quote":
+                return self.send_json(F.quote(q.get("sym", "NIFTY").upper()))
+            # Smart Money replay: any saved past session, minute by minute
+            if u.path == "/api/sm/replay/dates":
+                return self.send_json({"dates": RP.dates()})
+            if u.path == "/api/sm/replay":
+                return self.send_json(RP.frame(q.get("date", ""), int(q.get("m", "375"))))
+            # Live prices: the chosen source and the real-time stream (Angel One mode)
+            if u.path == "/api/rt/status":
+                return self.send_json(AN.public_status())
+            if u.path == "/api/rt/stream":
+                return self.stream()
+            # Research note under the stock chart
+            if u.path == "/api/research":
+                sym = q.get("sym", "").upper()
+                if not sym or sym in AN.INDEX_TOKENS:
+                    return self.send_json({"error": "indices have no company report"})
+                return self.send_json(RS.report(sym, fresh=q.get("fresh") == "1"))
+            # Strategy Lab
+            if u.path == "/api/lab/trades":
+                sym = q.get("sym", "NIFTY").upper()
+                if sym not in LV.B.INDICES:          # stocks: swing system only
+                    return self.send_json(SW.trades_for(sym, q.get("strat") or None, q.get("exit") or None))
+                if q.get("tf") == "1d":
+                    return self.send_json({"trades": [], "note": "Index: the intraday system runs on the 5m chart."})
+            if u.path == "/api/lab/swing":
+                return self.send_json(SW.summary())
+            if u.path == "/api/lab/trades":
+                return self.send_json(LV.chart_trades(q.get("sym", "NIFTY").upper(), q.get("tf", "5m"), q.get("strat") or None,
+                                                      q.get("trend") or None, q.get("exit") or None))
+            if u.path == "/api/lab/summary":
+                p = M.DATA / "lab_summary.json"
+                return self.send_json({**json.loads(p.read_text()), "list": list(STRATEGIES)} if p.exists() else {"error": "run python -m lab.report"})
+            if u.path == "/api/lab/journal":
+                return self.send_json(LV.journal())
+            # Sector Map
+            if u.path == "/api/status":
+                return self.send_json({"ready": bool(L.S["indices"]) and bool(U.U["cls"]), "progress": U.U["progress"], "time": L.S["time"],
+                                       "classified": len(U.U["cls"]), "history": len(U.U["hist"])})
+            if u.path == "/api/horizon":
+                return self.send_json(horizon(q.get("range", "today")))
+            if u.path == "/api/sector":
+                return self.send_json(sector_view(q.get("name", "Energy"), q.get("range", "today")))
+            if u.path == "/api/stock":
+                return self.send_json(stock_view(q.get("sym", "RELIANCE")))
+            if u.path == "/api/search":
+                return self.send_json(search(q.get("q", "")))
+            if u.path == "/api/chart":
+                return self.send_json(chart(q.get("sym", "RELIANCE").upper(), q.get("tf", "5m")))
+            if u.path == "/api/tick":
+                return self.send_json(tick([s for s in q.get("syms", "").split(",") if s][:150]))
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -472,6 +522,12 @@ def boot():
     threading.Thread(target=F.run, kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=LV.run, kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=SW.run, kwargs={"log": log}, daemon=True).start()
+
+    def live_symbols():
+        syms = {p.stem for p in (M.DATA / "bars" / "1d").glob("*.pkl")} | set(U.U.get("list") or {}) | set(F.STATE.get("meta") or {})
+        return sorted(s for s in syms if s not in AN.INDEX_TOKENS and s != "INDIAVIX" and not s.startswith("NIFTY"))[:990]
+    threading.Thread(target=AN.run, args=(live_symbols,), kwargs={"log": log}, daemon=True).start()
+    log("live prices: " + ("your Angel One account (real-time)" if AN.enabled() else "free public data (change it with the Live prices button)"))
 
 
     def slow():
@@ -498,4 +554,12 @@ def boot():
 if __name__ == "__main__":
     boot()
     print(f"Market LAB: http://localhost:{PORT}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            import sys
+            if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+                return                      # a browser tab closed or reloaded: nothing to report
+            super().handle_error(request, client_address)
+    Server(("127.0.0.1", PORT), Handler).serve_forever()

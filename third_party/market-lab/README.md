@@ -33,7 +33,9 @@ you look at the market and decide for yourself.
 **Windows**
 1. Click the green **Code** button at the top of this page, then **Download ZIP**
 2. Right-click the ZIP file and choose **Extract All**
-3. Open the extracted folder and double-click **`install.bat`**. The first run takes 10-20 minutes; keep the window open
+3. Open the **extracted** folder (not the ZIP itself) and double-click **`install.bat`**. The first run takes 10-20 minutes; keep the window open
+   - If a blue **"Windows protected your PC"** box appears, click **More info**, then **Run anyway**. It shows for any script downloaded from the internet
+   - If it says Python was not found, install Python from python.org with **"Add python.exe to PATH"** ticked, then run `install.bat` again
 4. When it finishes, double-click **`run.bat`**. The dashboard opens in your browser at **http://localhost:8810**
 
 **Mac**
@@ -51,9 +53,46 @@ you look at the market and decide for yourself.
 The dashboard keeps running while the window (or Terminal) stays open, and prices update on their own.
 To refresh the history and re-run the backtest, run `install.bat` (Windows) or `bash install.sh` (Mac) again.
 
+## Live prices: free, or your own Angel One API
+
+At the very top of the dashboard you choose where prices come from: **Free data** (delayed) or **your own Angel One API** (real-time). Click either one.
+
+![The Live prices bar at the top of the dashboard: Free data or your own Angel One API](docs/live-prices-bar.jpg)
+
+[![Watch the 2-minute tutorial: free data or your own Angel One API](docs/live-prices-tutorial.jpg)](docs/live-prices-tutorial.mp4)
+
+▶ **[Watch the tutorial video (2 min)](docs/live-prices-tutorial.mp4)**
+
+| | 1. Free public data (default) | 2. Your own Angel One SmartAPI |
+|---|---|---|
+| Account needed | None | An Angel One demat account (SmartAPI itself is free) |
+| Where prices come from | [Yahoo Finance](https://finance.yahoo.com/) (charts, intraday candles) and the [NSE website](https://www.nseindia.com/) (quotes, index lists, filings) | Angel One's WebSocket feed, straight from the exchange |
+| How fresh | Fetched every few seconds; can be a few seconds to a minute or more behind | Tick-by-tick, pushed to the page 4 times a second |
+| Coverage | Everything on the page | About 500 stocks + Nifty, Bank Nifty, Fin Nifty, Midcap Select, Sensex on one connection |
+| Limits | Public sites sometimes slow down or block heavy use | No Yahoo/NSE website limits |
+
+**Benefits of using your own API:** real-time prices instead of delayed ones, Smart Money / Sector Map / charts move the
+moment the price moves, today's 1-minute candles are built from real ticks, and nothing depends on public websites
+that can slow down. The app only reads market data; it never places orders.
+
+![The Live prices panel: free public data or your own Angel One API](docs/live-prices.jpg)
+
+**How to get your Angel One keys (about 5 minutes)**
+1. Log in at [smartapi.angelone.in](https://smartapi.angelone.in/) with your Angel One client code (sign up there once if asked).
+2. Open **My Apps** → **Create an App** → choose **Market Feeds API**, any name, redirect URL `https://127.0.0.1`, save. Copy the **API key**.
+3. Open [smartapi.angelone.in/enable-totp](https://smartapi.angelone.in/enable-totp), enter your client ID, PIN and the OTP, and copy the **text key shown under the QR code** (your TOTP secret).
+4. In Market Lab, click **Your own Angel One API** at the top, paste the API key, client code, MPIN and TOTP secret, and click **Test & save**.
+
+**Your keys are safe:** they are checked with a real Angel One login before anything is saved, and then stored only
+on your computer in `data/settings.json`. They are sent to one place, Angel One's own login server; the page never
+shows them again; the `data` folder is never uploaded to GitHub. Switch back to free data or delete your keys from the
+same panel at any time.
+
 ## What's inside
 - **Smart Money:** every F&O stock's move since the open, the waterfall of strongest and weakest stocks, sector chips,
   live tiles, and smart-money structure (break of structure, order blocks, fair-value gaps, liquidity sweeps).
+- **Smart Money Replay:** pick any saved day and replay the tape minute by minute (Play, speed 1-8x, time slider).
+  The 5-minute history grows every evening while the dashboard runs.
 - **Sector Map:** which sectors are beating Nifty today, this week and this month; drill into a sector and its stocks.
 - **Charts:** 1-minute to daily candles with the smart-money layers. Stock charts open on the daily view and show
   the swing rules' past signals with their stop and target boxes (you can switch this layer off).
@@ -77,8 +116,8 @@ bash install.sh
 **Windows:** download the repository as ZIP (green *Code* button, *Download ZIP*), unzip it, and double-click
 `install.bat`.
 
-The installer creates a private Python environment inside the folder, installs three libraries (numpy, pandas,
-tzdata), downloads about 5 years of daily prices for ~520 NSE stocks and indices, and runs the
+The installer creates a private Python environment inside the folder, installs four libraries (numpy, pandas,
+tzdata, websocket-client), downloads about 5 years of daily prices for ~520 NSE stocks and indices, and runs the
 backtest. It takes 10-20 minutes the first time.
 
 ## Run
@@ -90,7 +129,11 @@ Refresh the data and backtest any time with `.venv/bin/python -m lab.setup` (Win
 
 ## Data sources
 NSE's public website (index members, quotes, company filings), Yahoo Finance (price history), Google News RSS
-(headlines) and Wikipedia (company summaries), each fetched politely from your own computer for your own use. Check each source's terms before using the data for anything else.
+(headlines) and Wikipedia (company summaries), each fetched politely from your own computer for your own use. Optional: Angel One SmartAPI market data with **your own** keys (see Live prices above). Check each source's terms before using the data for anything else.
+
+## Updating from an older version
+Download the new ZIP, extract it, copy your old `data` folder into the new folder (keeps your history, backtest and
+saved keys), then run `install.bat` (Windows) or `bash install.sh` (Mac) once: the new version needs one more library.
 
 ## License
 MIT. See [LICENSE](LICENSE).

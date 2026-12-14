@@ -82,6 +82,14 @@ def focus(syms):
 def price(sym):
     """Best live price for a stock: Yahoo (seconds old) if it is being watched, else NSE (a minute)."""
     st = S["stocks"].get(sym) or {}
+    try:
+        from lab import angel as AN
+        k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
+        if k and k.get("ltp"):
+            prev = k.get("prev") or st.get("prev")
+            return {**st, "ltp": k["ltp"], "pct": round((k["ltp"] / prev - 1) * 100, 2) if prev else st.get("pct"), "live": True}
+    except Exception:
+        pass
     y = S["spark"].get(sym + ".NS")
     if y and y["ltp"] and time.time() - (y.get("time") or 0) < 120:
         prev = st.get("prev") or y["prev"]
@@ -92,6 +100,15 @@ def price(sym):
 def index_value(name):
     """An index's level and move, Yahoo-fresh when Yahoo carries it."""
     ix = dict(S["indices"].get(name) or {})
+    try:
+        from lab import angel as AN
+        key = {"NIFTY 50": "NIFTY", "NIFTY BANK": "BANKNIFTY", "NIFTY FINANCIAL SERVICES": "FINNIFTY", "NIFTY MIDCAP SELECT": "MIDCPNIFTY"}.get(name)
+        k = AN.HUB.get(key) if key and AN.STATUS.get("state") == "live" else None
+        if k and k.get("ltp") and k.get("prev"):
+            ix.update(last=round(k["ltp"], 2), pct=round((k["ltp"] / k["prev"] - 1) * 100, 2), live=True)
+            return ix
+    except Exception:
+        pass
     y = U.YAHOO.get(name)
     g = S["spark"].get(y) if y else None
     if g and g["ltp"] and g["prev"]:

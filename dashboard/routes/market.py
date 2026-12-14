@@ -8,9 +8,18 @@ import json
 import re
 import time
 from datetime import datetime, timezone
-from flask import Response, abort, jsonify, redirect, render_template, request
+from urllib.parse import urlparse
+
+from flask import Response, abort, jsonify, redirect, render_template, request, stream_with_context
 from shared_state import state
-from market.market_lab_source import market_lab_startup_error, start_market_lab_source
+from market.market_lab_source import get_process as get_market_lab
+from market.market_lab_source import market_lab_get
+
+
+def rewrite_market_lab_page(html: str) -> str:
+    """Point the upstream page's absolute /api/ and sibling-page URLs at this dashboard's proxy."""
+    html = re.sub(r"""(["'`])/api/""", r"\1/api/market-lab/upstream/", html)
+    return re.sub(r"""(["'`])/(smart|sector|lab)\.html""", r"\1/market-lab/\2.html", html)
 
 from dashboard.app import IST, _is_loopback, _new_india_market, logger
 
@@ -131,10 +140,79 @@ def register(app, ctx):
         return render_template("heatmap.html")
 
     @app.route("/market-lab")
+    def market_lab_root():
+        # Served at /market-lab/ so the upstream pages' relative links and #anchors resolve.
+        return redirect("/market-lab/")
+
     @app.route("/market-lab/native")
-    def market_lab_page():
-        # Market Lab is now part of Data Lab.
+    def market_lab_native():
         return redirect("/data-lab")
+
+    _ML_PAGES = {"index", "smart", "sector", "lab"}
+
+    def _ml_unavailable(exc):
+        logger.exception("Market Lab unavailable")
+        return Response(f"Market Lab could not start: {exc}\nSee logs/market_lab.log.", status=503,
+                        mimetype="text/plain")
+
+    @app.route("/market-lab/")
+    @app.route("/market-lab/<page>.html")
+    def market_lab_page(page="index"):
+        """The upstream Market Lab UI, unmodified apart from routing its URLs through this dashboard."""
+        if not _is_loopback(request.remote_addr):
+            return "Market Lab is available only on this computer.", 403
+        if page not in _ML_PAGES:
+            abort(404)
+        try:
+            resp = get_market_lab().request("GET", f"/{page}.html", timeout=30)
+        except Exception as exc:
+            return _ml_unavailable(exc)
+        if resp.status_code != 200:
+            return Response(resp.content, status=resp.status_code, mimetype="text/plain")
+        html = rewrite_market_lab_page(resp.content.decode("utf-8", errors="replace"))   # upstream sends no charset
+        if page == "index":
+            # Embedded sections live in shadow roots, so only the top-level page gets the shared nav.
+            nav = render_template("_nav.html")
+            html = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + nav, html, count=1, flags=re.IGNORECASE)
+        return Response(html, mimetype="text/html")
+
+    @app.route("/api/market-lab/upstream/<path:api_path>", methods=["GET", "POST"])
+    def api_market_lab_upstream(api_path):
+        if not _is_loopback(request.remote_addr):
+            return jsonify({"error": "Market Lab API is available only on this computer"}), 403
+        try:
+            lab = get_market_lab()
+            lab.ensure()
+        except Exception as exc:
+            logger.exception("Market Lab unavailable")
+            return jsonify({"error": f"Market Lab could not start: {exc}"}), 503
+        path = f"/api/{api_path}"
+        try:
+            if request.method == "POST":
+                # Settings (Live prices keys/mode). Same rule as upstream: only this dashboard's own pages.
+                origin = request.headers.get("Origin")
+                if origin and urlparse(origin).hostname not in ("localhost", "127.0.0.1"):
+                    return jsonify({"error": "forbidden"}), 403
+                resp = lab.request("POST", path, data=request.get_data()[:10000], timeout=60, headers={
+                    "Content-Type": "application/json",
+                    "X-Requested-With": request.headers.get("X-Requested-With", "")})
+            elif api_path == "rt/stream":
+                upstream = lab.request("GET", path, stream=True, timeout=(5, None))
+
+                def relay():
+                    try:
+                        yield from upstream.iter_content(chunk_size=None)
+                    finally:
+                        upstream.close()
+                return Response(stream_with_context(relay()), mimetype="text/event-stream",
+                                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+            else:
+                resp = lab.request("GET", path, params=request.args, timeout=120)
+        except Exception as exc:
+            logger.warning("Market Lab API %s failed: %s", path, exc)
+            return jsonify({"error": f"Market Lab request failed: {exc}"}), 502
+        return Response(resp.content, status=resp.status_code,
+                        content_type=resp.headers.get("Content-Type", "application/json"))
 
     @app.route("/api/market-lab/research")
     def api_market_lab_research():
@@ -148,11 +226,7 @@ def register(app, ctx):
             return jsonify({"error": "fresh must be 0 or 1"}), 400
 
         try:
-            source = start_market_lab_source()
-            startup_error = market_lab_startup_error()
-            if startup_error:
-                return jsonify({"error": f"Market Lab initialization failed: {startup_error}"}), 503
-            report = source.dispatch_api("/api/research", {"sym": symbol, "fresh": fresh})
+            report = market_lab_get("/api/research", {"sym": symbol, "fresh": fresh}, timeout=120)
         except Exception as exc:
             logger.exception("Market Lab research unavailable for %s", symbol)
             return jsonify({"error": f"Company research unavailable: {exc}"}), 502

@@ -159,6 +159,22 @@ def _read(df, daily=None):
                    for e in r["chart"]["events"] if e["time"] >= int(df.index[0].timestamp())]}
 
 
+def _angel_closes(sym, yahoo):
+    """Prefer Angel One's live 1-minute closes; Yahoo fills only the minutes before the live feed started."""
+    try:
+        from lab import angel as AN
+        m = AN.minute_closes(sym)
+    except Exception:
+        return yahoo, False
+    if len(m) < 2:
+        return yahoo, False
+    s = pd.Series(list(m.values()), index=pd.to_datetime(list(m.keys()), unit="s", utc=True)).sort_index()
+    if yahoo is not None and len(yahoo):
+        before = yahoo[yahoo.index < s.index[0]]
+        s = pd.concat([before, s])
+    return s, True
+
+
 def cycle(stocks_too, structure):
     meta = STATE["meta"]
     syms = list(meta)
@@ -170,13 +186,13 @@ def cycle(stocks_too, structure):
             g, nse, dly = GOT.get(s + ".NS"), meta[s], STATE["daily"].get(s)
             ltp = (g or {}).get("ltp") or nse.get("ltp")
             prev = nse.get("prev") or (g or {}).get("prev")
-            cl = g["closes"] if g else None
+            cl, ang = _angel_closes(s, g["closes"] if g else None)
             opn = nse.get("open") or (float(cl.iloc[0]) if cl is not None and len(cl) else None)
             if not (ltp and prev and opn):
                 continue
             fo = (ltp / opn - 1) * 100
             ind = STATE["industry"].get(s, "")
-            row = {"sym": s, "name": nse["name"], "sector": sector_of(s, ind), "ltp": round(ltp, 2), "pct": round((ltp / prev - 1) * 100, 2),
+            row = {"src": "angel" if ang else "yahoo", "sym": s, "name": nse["name"], "sector": sector_of(s, ind), "ltp": round(ltp, 2), "pct": round((ltp / prev - 1) * 100, 2),
                    "from_open": round(fo, 2), "disp": round(fo / ((dly or {}).get("range") or 2.0), 2), "path": path(cl, opn),
                    "value_cr": nse.get("value_cr"), "ffmc": nse.get("ffmc", 0)}
             b = bars5(cl, opn)
@@ -208,7 +224,7 @@ def cycle(stocks_too, structure):
         g = GOT.get(y)
         if not g or not g["ltp"]:
             continue
-        cl = g["closes"]
+        cl, _ = _angel_closes(k, g["closes"])
         base = float(cl.iloc[0]) if len(cl) else g["ltp"]
         b = bars5(cl, base)
         old = STATE["indices"].get(k, {})
@@ -239,10 +255,45 @@ def next_expiry(key):
     return None
 
 
+def _live(rows, idx):
+    """Overlay Angel One's live ticks (when the feed is on) on the last computed rows: price, change,
+    move since the open and displacement are re-derived from the tick; ranks are re-sorted."""
+    try:
+        from lab import angel as AN
+    except Exception:
+        return rows, idx
+    if AN.STATUS.get("state") != "live" or not AN.HUB:
+        return rows, idx
+    hub = AN.snapshot()
+    out = []
+    for r in rows:
+        k = hub.get(r["sym"])
+        if k and k.get("ltp") and k.get("prev") and k.get("open"):
+            r = dict(r)
+            fo = (k["ltp"] / k["open"] - 1) * 100
+            scale = (r["disp"] / r["from_open"]) if r.get("from_open") else (1 / 2.0)
+            r.update(ltp=round(k["ltp"], 2), pct=round((k["ltp"] / k["prev"] - 1) * 100, 2), from_open=round(fo, 2), disp=round(fo * scale, 2), live=True)
+        out.append(r)
+    bull = sorted([r for r in out if r["from_open"] > 0], key=lambda r: -r["disp"])
+    bear = sorted([r for r in out if r["from_open"] <= 0], key=lambda r: r["disp"])
+    for side, lst in (("bull", bull), ("bear", bear)):
+        for i, r in enumerate(lst):
+            r["side"], r["rank"] = side, i + 1
+    idx = dict(idx)
+    for key, v in list(idx.items()):
+        k = hub.get(key)
+        if k and k.get("ltp") and k.get("prev"):
+            base = k.get("open") or v.get("ltp")
+            idx[key] = {**v, "ltp": round(k["ltp"], 2), "pct": round((k["ltp"] / k["prev"] - 1) * 100, 2),
+                        "from_open": round((k["ltp"] / base - 1) * 100, 2) if base else v.get("from_open"), "live": True, "delay": 0}
+    return out, idx
+
+
 def snapshot(paths=True):
     with LOCK:
         stocks = list(STATE["stocks"].values())
         idx = dict(STATE["indices"])
+    stocks, idx = _live(stocks, idx)
     if not paths:
         stocks = [{k: v for k, v in r.items() if k != "path"} for r in stocks]
     secs = {}
@@ -256,7 +307,14 @@ def snapshot(paths=True):
 
 
 def quote(sym):
-    """Fresh last price of one symbol (for the pop-up chart's live candle)."""
+    """Fresh last price of one symbol (for the pop-up chart's live candle): the live tick when the feed is on."""
+    try:
+        from lab import angel as AN
+        k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
+        if k and k.get("ltp"):
+            return {"ltp": k["ltp"], "time": int(time.time()), "prev": k.get("prev"), "live": True}
+    except Exception:
+        pass
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
     m = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval=1m&range=1d", 8)["chart"]["result"][0]["meta"]
     return {"ltp": m.get("regularMarketPrice"), "time": m.get("regularMarketTime"), "prev": m.get("chartPreviousClose")}

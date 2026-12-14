@@ -141,7 +141,7 @@ async function load() {
   const c = SWD.candidate, m = c.metrics;
   $("badges").innerHTML = [["Stocks", SWD.stocks], ["Trades simulated", (SWD.trades / 1e5).toFixed(1) + " lakh"], ["Strategies tested", 23], ["Working", Object.keys(SWD.strategies).length], ["Cost / round trip", SWD.cost_pct + "%"]]
     .map(([k, v]) => `<span class="badge">${k} <b>${v}</b></span>`).join("");
-  $("verdict").innerHTML = `<b>Your backtest on your own data:</b> ${esc(c.label)} made ${m["CAGR%"]}% a year with a worst drawdown of ${m["maxDD%"]}%, against ${c.ew["CAGR%"]}% for the equal-weight universe and ${c.nifty["CAGR%"]}% for Nifty, after delivery costs. A backtest is not a promise: survivorship bias (today's Nifty 500 list is used for the past) flatters every long test, and live results will differ.`;
+  $("verdict").innerHTML = `<b>Your backtest on your own data:</b> ${esc(c.label)} made ${m["CAGR%"]}% a year with a worst drawdown of ${m["maxDD%"]}%, against ${c.ew["CAGR%"]}% for the equal-weight universe and ${c.nifty["CAGR%"]}% for Nifty, after delivery costs. A backtest is not a promise: survivorship bias (today's Nifty 500 list is used for the past) flatters every long test, and live results will differ.<br><b>Read this before you trade it:</b> the author re-ran the same rules on every NSE stock including the ones that later fell out of the index or were delisted (point-in-time top 500, Nov 2022–26). There the system made about 8.6% a year against 17.6% for simply holding those 500 stocks equally. Use the radar as a paper watchlist, not as proof of an edge.`;
   $("swcost").textContent = SWD.cost_pct; $("swname").textContent = c.label;
   $("swrules").innerHTML = c.rules.map(r => `<li>${esc(r)}</li>`).join("");
   const yrs = Object.keys(m["years%"]);
@@ -149,7 +149,7 @@ async function load() {
   $("swcmp").innerHTML = `<thead><tr><th></th><th>CAGR</th><th>Max DD</th><th>Sharpe</th>${yrs.map(y => `<th>${y}${y === "2022" ? "*" : y === "2026" ? " YTD" : ""}</th>`).join("")}</tr></thead><tbody>` + row("Swing system", m) + row("Equal-weight universe", c.ew) + row("Nifty 50", c.nifty) + "</tbody>";
   const off = c.regime.filter(r => !r[1]).length;
   $("why").innerHTML = `<b>Why the line goes flat:</b> those are cash periods, not missing data. When Nifty closes under its 200-day average the system stops buying and lets open trades finish, so the account sits in cash (grey bands: ${off} of ${c.regime.length} days, whenever Nifty was under its 200-day average). `
-    + `The ${c.skipped.n} VCP breakouts it skipped in those periods averaged only ${sg(c.skipped.avg)}% each after costs, while the filter cut the worst drawdown from −29% to ${m["maxDD%"]}%. *2022 = Nov–Dec only.`;
+    + `The ${c.skipped.n} VCP breakouts it skipped in those periods averaged only ${sg(c.skipped.avg)}% each after costs, ${c.nofilter ? `while the filter changed the worst drawdown from ${c.nofilter["maxDD%"]}% (no filter) to ${m["maxDD%"]}%` : `with a worst drawdown of ${m["maxDD%"]}%`}. *2022 = Nov–Dec only.`;
   SWC = {lines: [c.curve, c.curve_ew, c.curve_nifty], regime: c.regime, t0: performance.now()};
   profile(); board(); robust(); radar();
   $("foot").textContent = `Research built ${SWD.built.replace("T", " ")} · Yahoo daily bars (5 years), NSE's Nifty 500 and F&O lists · entry at the next day's open, stop checked before target, gaps through the stop fill at the open · ₹10 lakh, 10 slots of 10% · a research tool, not investment advice.`;
@@ -191,7 +191,16 @@ function profile() {
   }).join("");
   const top = k => (P[k] || [])[0];
   const parts = ["Sector", "Company size", "Strength vs Nifty (3 months)", "Base width"].map(top).filter(Boolean).map(r => r.k);
-  $("profnote").innerHTML = `<b>Stock selection, in short:</b> it worked best in ${parts.map(esc).join(" · ")}. Mid caps beat large caps, leaders beating Nifty beat laggards, and wider bases (a deeper 10-day range, so a wider stop) paid more than very tight ones. The lowest-turnover stocks look best on paper, but real fills there are worse than this test assumes: prefer ₹10 crore+ traded a day.`;
+  // every sentence below is read from YOUR data, so it stays true when the numbers change
+  const avgOf = (k, re) => { const r = (P[k] || []).find(x => re.test(x.k)); return r ? r.avg : null; };
+  const cmp = (a, b, yes, no) => (a == null || b == null) ? "" : (a > b ? yes : no);
+  const notes = [
+    cmp(avgOf("Company size", /^Mid/), avgOf("Company size", /^Large/), "mid caps did better than large caps", "large caps did better than mid caps"),
+    cmp(avgOf("Strength vs Nifty (3 months)", /30\+/), avgOf("Strength vs Nifty (3 months)", /Weaker/), "stocks already beating Nifty did better than laggards", "laggards did better than the stocks beating Nifty"),
+    cmp(avgOf("Base width", /^Wide/), avgOf("Base width", /^Tight/), "wider bases (a deeper 10-day range, so a wider stop) paid more than very tight ones", "tight bases paid more than wide ones"),
+  ].filter(Boolean);
+  $("profnote").innerHTML = parts.length ? `<b>Stock selection, in short:</b> it worked best in ${parts.map(esc).join(" · ")}.` + (notes.length ? ` On your data, ${notes.join("; ")}.` : "") +
+    ` The lowest-turnover stocks look best on paper, but real fills there are worse than this test assumes: prefer ₹10 crore+ traded a day.` : `Company sectors and sizes are still being read from NSE; this fills in by itself.`;
 }
 
 function board() {

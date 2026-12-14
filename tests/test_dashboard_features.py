@@ -409,7 +409,7 @@ class DashboardRouteTests(unittest.TestCase):
             self.assertNotIn('href="/watchlist"', html, path)
             self.assertIn('href="/chart"', html, path)
             self.assertIn('href="/data-lab"', html, path)
-            self.assertNotIn('href="/market-lab"', html, path)
+            self.assertIn('href="/market-lab"', html, path)
             self.assertNotIn('href="/agent-board"', html, path)
             self.assertNotIn('href="/resources"', html, path)
             self.assertNotIn('href="/wickline"', html, path)
