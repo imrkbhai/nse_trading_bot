@@ -32,6 +32,25 @@
             border-radius:8px; padding:14px; max-height:65vh; overflow:auto; font:13px/1.6 ui-monospace,Consolas,monospace; }
   .sources { padding-left:22px; } .sources li { margin:5px 0; overflow-wrap:anywhere; }
   code { color:#79c0ff; }
+  .tabs { display:flex; gap:6px; margin:14px 0 2px; }
+  .tab { background:transparent; color:var(--muted); border:1px solid var(--border); border-radius:7px; padding:7px 14px; cursor:pointer; font:inherit; }
+  .tab:hover { color:var(--text); } .tab.on { color:var(--text); background:#1f6feb33; border-color:#388bfd; }
+  .brow { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  #tabBatch select, #tabBatch input, #tabBatch textarea { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 9px; font:inherit; }
+  #tabBatch textarea { width:100%; min-height:44px; }
+  #tabBatch h2 { margin:20px 0 6px; }
+  .button.danger { background:#f8514922; border-color:#f8514977; }
+  .grid { display:grid; grid-template-columns:minmax(300px, 380px) 1fr; gap:14px; align-items:start; }
+  .list { display:flex; flex-direction:column; gap:6px; }
+  .batch { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:9px 11px; cursor:pointer; }
+  .batch.on { border-color:#388bfd; } .batch .t { font-weight:600; }
+  .items { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .item { border:1px solid var(--border); border-radius:14px; padding:3px 10px; font-size:.8rem; cursor:pointer; background:var(--panel2); }
+  .item.completed { border-color:#3fb95088; } .item.failed { border-color:#f8514988; color:#ffb4ad; }
+  .item.running { border-color:#d29922; color:#e3b341; } .item.queued, .item.skipped { color:var(--muted); }
+  .item.on { box-shadow:0 0 0 1px #58a6ff; }
+  ol.bsources { font-size:.8rem; color:var(--muted); }
+  @media(max-width:900px) { .grid { grid-template-columns:1fr; } }
   @media(max-width:650px) { main { padding:12px; } select.control { width:100%; } .heading .actions { width:100%; } }
 </style>
 </head>
@@ -54,6 +73,12 @@
     credentials, account identifiers, or information you do not want those providers to receive.
   </div>
 
+  <div class="tabs" role="tablist" aria-label="Research mode">
+    <button class="tab on" type="button" role="tab" data-mode="single" aria-selected="true"><i class="bi bi-chat-square-text"></i> Single question</button>
+    <button class="tab" type="button" role="tab" data-mode="batch" aria-selected="false"><i class="bi bi-collection"></i> Batch (list of stocks)</button>
+  </div>
+
+  <div id="tabSingle">
   <section class="panel">
     <form id="researchForm">
       <div class="row">
@@ -93,6 +118,45 @@
       <ol class="sources" id="sources"></ol>
     </div>
   </section>
+  </div>
+
+  <div id="tabBatch" hidden>
+    <section class="panel">
+      <div class="muted" style="margin-bottom:8px">Run research on a list of stocks, one after another in the background, and keep every report. Each stock takes about 1–5 minutes.</div>
+      <div class="brow">
+        <label class="muted" for="source">Stocks</label>
+        <select id="source">
+          <option value="qlib">Top Qlib ranks</option>
+          <option value="picks">Today's Intraday Picks (80+)</option>
+          <option value="symbols">My list</option>
+        </select>
+        <label class="muted" for="count">How many</label><input id="count" type="number" min="1" max="20" value="5" style="width:70px">
+        <label class="muted" for="focus">Focus</label>
+        <select id="focus">
+          <option value="company">Company research</option><option value="earnings">Earnings</option>
+          <option value="valuation">Valuation</option><option value="quant">Quant / technical</option>
+          <option value="thesis">Challenge the thesis</option><option value="full">Full research team</option>
+        </select>
+        <button class="button" id="startBtn" type="button" {{ 'disabled' if not research_status.available else '' }}><i class="bi bi-play-fill"></i> Start batch</button>
+      </div>
+      <div id="symbolsRow" hidden style="margin-top:8px">
+        <textarea id="symbols" placeholder="NSE symbols separated by commas or spaces, e.g. RELIANCE, TCS, HDFCBANK (max 20)"></textarea>
+      </div>
+      <div class="muted" style="margin-top:6px">Each question is sent to your configured TradingAgents model and data provider. Research only; no signals or orders.</div>
+    </section>
+    <div class="status" id="status" role="status" hidden></div>
+
+    <div class="grid">
+      <div><h2>Batches</h2><div class="list" id="batches"><div class="muted">Loading…</div></div></div>
+      <div>
+        <h2 id="batchTitle">Select a batch</h2>
+        <div class="brow" id="batchBar" hidden><span class="muted" id="batchMeta"></span>
+          <button class="button danger" id="cancelBtn" type="button" hidden>Stop after current stock</button></div>
+        <div class="items" id="items"></div>
+        <div id="report"></div>
+      </div>
+    </div>
+  </div>
 
   <section class="panel">
     <h2>First-time setup</h2>
@@ -227,6 +291,109 @@
     }
   });
 })();
+
+// ── Single / Batch tabs (?mode=batch opens Batch; /research-batch redirects here) ──
+(function () {
+  const tabs = document.querySelectorAll('.tab');
+  let batchStarted = false;
+  function show(mode) {
+    tabs.forEach(t => { const on = t.dataset.mode === mode; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); });
+    document.getElementById('tabSingle').hidden = mode !== 'single';
+    document.getElementById('tabBatch').hidden = mode !== 'batch';
+    const url = new URL(location.href);
+    if (mode === 'batch') url.searchParams.set('mode', 'batch'); else url.searchParams.delete('mode');
+    history.replaceState(null, '', url);
+    if (mode === 'batch' && !batchStarted) { batchStarted = true; window.startBatchTab(); }
+  }
+  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.mode)));
+})();
+
+// ── Batch research ──
+window.startBatchTab = function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const when = s => s ? new Date(s).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false}) : '';
+  let current = null, currentSymbol = null, timer = null;
+
+  function setStatus(t, k) { $('status').hidden = !t; $('status').textContent = t || ''; $('status').className = 'status' + (k ? ' ' + k : ''); }
+  $('source').addEventListener('change', () => { $('symbolsRow').hidden = $('source').value !== 'symbols'; $('count').disabled = $('source').value === 'symbols'; });
+
+  async function api(url, opts) {
+    const res = await fetch(url, Object.assign({cache: 'no-store'}, opts || {}));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.statusText);
+    return d;
+  }
+
+  async function loadList() {
+    try {
+      const d = await api('/api/research/batches');
+      $('startBtn').disabled = !d.status.available || !!d.active;
+      $('batches').innerHTML = d.batches.map(b => `<div class="batch ${b.id === current ? 'on' : ''}" data-id="${b.id}">
+        <div class="t">${esc(b.title)}</div>
+        <div class="muted">${when(b.created_at)} · ${esc(b.state)} · ${b.completed}/${b.total} done${b.failed ? ` · ${b.failed} failed` : ''}</div></div>`).join('')
+        || '<div class="muted">No batches yet.</div>';
+      if (!current && d.batches.length) openBatch(d.batches[0].id);
+      clearTimeout(timer);
+      if (d.active) timer = setTimeout(() => { loadList(); if (current) openBatch(current, true); }, 5000);
+    } catch (e) { $('batches').innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+  }
+
+  async function openBatch(id, quiet) {
+    current = id;
+    document.querySelectorAll('.batch').forEach(el => el.classList.toggle('on', el.dataset.id === id));
+    try {
+      const b = await api(`/api/research/batches/${id}`);
+      $('batchTitle').textContent = b.title;
+      $('batchBar').hidden = false;
+      $('batchMeta').textContent = `${b.state} · started ${when(b.created_at)}${b.finished_at ? ` · finished ${when(b.finished_at)}` : ''} · focus ${b.analysis_type}`;
+      $('cancelBtn').hidden = b.state !== 'running';
+      $('items').innerHTML = b.items.map(i => `<span class="item ${i.status} ${i.symbol === currentSymbol ? 'on' : ''}" data-sym="${esc(i.symbol)}"
+        title="${esc(i.error || i.status)}">${esc(i.symbol)} · ${i.status === 'running' ? '⏳' : i.status === 'completed' ? '✓' : i.status === 'failed' ? '✗' : '…'}</span>`).join('');
+      if (!quiet) {
+        const first = b.items.find(i => i.status === 'completed');
+        $('report').innerHTML = first ? '' : '<div class="muted">Reports appear here as each stock finishes.</div>';
+        if (first) openReport(first.symbol);
+      }
+    } catch (e) { $('report').innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+  }
+
+  async function openReport(sym) {
+    currentSymbol = sym;
+    document.querySelectorAll('.item').forEach(el => el.classList.toggle('on', el.dataset.sym === sym));
+    try {
+      const r = await api(`/api/research/batches/${current}/reports/${encodeURIComponent(sym)}`);
+      $('report').innerHTML = `<div class="brow" style="justify-content:space-between"><h2 style="margin:6px 0">${esc(r.symbol)}</h2>
+          <span class="muted">${when(r.completed_at)} · <a href="/chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" style="color:var(--blue)">chart</a></span></div>
+        ${r.notice ? `<div class="status pending">${esc(r.notice)}</div>` : ''}
+        <pre class="answer">${esc(r.answer)}</pre>
+        ${(r.sources || []).length ? `<h2>Sources</h2><ol class="bsources">${r.sources.map(s => `<li>${esc(typeof s === 'string' ? s : JSON.stringify(s))}</li>`).join('')}</ol>` : ''}
+        <details><summary class="muted">Question sent</summary><div class="muted">${esc(r.question)}</div></details>`;
+    } catch (e) {
+      const item = document.querySelector(`.item[data-sym="${CSS.escape(sym)}"]`);
+      $('report').innerHTML = `<div class="muted">${esc(item && item.title !== 'completed' ? item.title : e.message)}</div>`;
+    }
+  }
+
+  $('batches').addEventListener('click', e => { const el = e.target.closest('.batch'); if (el) { currentSymbol = null; openBatch(el.dataset.id); } });
+  $('items').addEventListener('click', e => { const el = e.target.closest('.item'); if (el) openReport(el.dataset.sym); });
+  $('cancelBtn').addEventListener('click', async () => {
+    try { await api(`/api/research/batches/${current}/cancel`, {method: 'POST'}); setStatus('Stopping after the current stock…', 'pending'); }
+    catch (e) { setStatus(e.message, 'error'); }
+  });
+  $('startBtn').addEventListener('click', async () => {
+    $('startBtn').disabled = true;
+    const body = {source: $('source').value, count: Number($('count').value), analysis_type: $('focus').value, symbols: $('symbols').value};
+    try {
+      const b = await api('/api/research/batches', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      setStatus(`Started: ${b.title} (${b.items.length} stocks). It keeps running if you leave this page.`, 'ready');
+      current = b.id; currentSymbol = null;
+      await loadList(); openBatch(b.id);
+    } catch (e) { setStatus(e.message, 'error'); $('startBtn').disabled = false; }
+  });
+  loadList();
+};
+if (new URLSearchParams(location.search).get('mode') === 'batch') document.querySelector('.tab[data-mode="batch"]').click();
 </script>
 </body>
 </html>

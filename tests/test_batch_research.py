@@ -41,9 +41,10 @@ class FakeRunner:
 
 
 def wait_done(svc, batch_id, timeout=3):
+    # Finished means the worker has also written its final index.json and released the batch.
     end = time.time() + timeout
     while time.time() < end:
-        if svc.get(batch_id)["state"] != "running":
+        if svc.get(batch_id)["state"] != "running" and svc.active() is None:
             return svc.get(batch_id)
         time.sleep(0.01)
     raise AssertionError("batch did not finish")
@@ -103,8 +104,12 @@ def test_routes(monkeypatch, tmp_path):
                         lambda self, items, title, source, analysis_type="company":
                         {"id": "abcdefabcdef", "title": title, "items": items, "source": source})
     client = create_app().test_client()
-    assert "Batch Research" in client.get("/research-batch").get_data(as_text=True)
-    assert 'href="/research-batch"' in client.get("/market").get_data(as_text=True)
+    old = client.get("/research-batch")
+    assert old.status_code == 302 and old.headers["Location"] == "/ai-research?mode=batch"
+    page = client.get("/ai-research?mode=batch").get_data(as_text=True)
+    assert 'data-mode="batch"' in page and 'id="startBtn"' in page
+    market = client.get("/market").get_data(as_text=True)
+    assert 'href="/ai-research"' in market and 'href="/research-batch"' not in market
     res = client.post("/api/research/batches", json={"source": "symbols", "symbols": "reliance, tcs"})
     assert res.status_code == 202 and [i["symbol"] for i in res.get_json()["items"]] == ["reliance", "tcs"]
     assert client.post("/api/research/batches", json={"source": "weird"}).status_code == 400

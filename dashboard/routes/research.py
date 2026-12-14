@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from flask import abort, jsonify, render_template, request, send_file
+from flask import abort, jsonify, redirect, render_template, request, send_file
 
 from dashboard.app import _is_loopback, _new_india_market, logger
 
@@ -74,7 +74,8 @@ def register(app, ctx):
 
     @app.route("/research-batch")
     def research_batch_page():
-        return render_template("research_batch.html", research_status=tradingagents_runner.status())
+        # Batch Research is now a tab of AI Research.
+        return redirect("/ai-research?mode=batch")
 
     @app.route("/api/research/batches", methods=["GET", "POST"])
     def api_research_batches():
