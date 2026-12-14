@@ -425,6 +425,92 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
             return jsonify({"error": "Unknown TradingAgents research run."}), 404
         return jsonify(run)
 
+    from market.batch_research import BatchResearchService
+    batch_research = BatchResearchService(tradingagents_runner, base_dir=project_root / "db" / "research_batches")
+
+    def _local_only():
+        if not _is_loopback(request.remote_addr) and not _token_ok():
+            return jsonify({"error": "Research reports are available only on this computer or with a dashboard token."}), 403
+        return None
+
+    @app.route("/research-batch")
+    def research_batch_page():
+        return render_template("research_batch.html", research_status=tradingagents_runner.status())
+
+    @app.route("/api/research/batches", methods=["GET", "POST"])
+    def api_research_batches():
+        if (denied := _local_only()) is not None:
+            return denied
+        if request.method == "GET":
+            return jsonify({"batches": batch_research.list(), "active": batch_research.active(),
+                            "status": tradingagents_runner.status()})
+        body = request.get_json(silent=True) or {}
+        source = str(body.get("source") or "symbols")
+        try:
+            count = max(1, min(20, int(body.get("count") or 10)))
+        except (TypeError, ValueError):
+            return jsonify({"error": "count must be a number from 1 to 20"}), 400
+        if source == "qlib":
+            ranking = (_service("qlib_rank", _new_qlib_rank).ranking() or {}).get("ranking") or []
+            if not ranking:
+                return jsonify({"error": "No Qlib ranking yet; train one on the Qlib Ranking page first."}), 400
+            items = [{"symbol": r["symbol"], "note": f"Qlib research rank {r['rank']} (percentile {r['percentile']})"}
+                     for r in ranking[:count]]
+            title = f"Top {len(items)} Qlib ranks"
+        elif source == "picks":
+            india = _service("india", _new_india_market)
+            heat = _service("heatmap", lambda: _new_heatmap(india))
+            snap = _service("picker", lambda: _new_picker(india, heat)).snapshot()
+            picks = sorted([p for p in snap.get("longs", []) + snap.get("shorts", []) if p["score"] >= 80],
+                           key=lambda p: -p["score"])
+            if not picks:
+                return jsonify({"error": "No Intraday Picks scoring 80+ right now."}), 400
+            items = [{"symbol": p["symbol"], "side": p["side"], "entry": p["entry"], "stop": p["stop"],
+                      "target": p["target"], "note": f"Intraday pick score {p['score']}"} for p in picks[:count]]
+            title = f"Today's Intraday Picks ({len(items)})"
+        elif source == "symbols":
+            raw = body.get("symbols") or ""
+            symbols = raw if isinstance(raw, list) else re.split(r"[\s,;]+", str(raw))
+            items = [{"symbol": s} for s in symbols if str(s).strip()]
+            title = "Custom list: " + ", ".join(str(i["symbol"]).upper() for i in items[:6]) + ("…" if len(items) > 6 else "")
+        else:
+            return jsonify({"error": "source must be qlib, picks or symbols"}), 400
+        try:
+            batch = batch_research.start(items, title, source, str(body.get("analysis_type") or "company"))
+            return jsonify(batch), 202
+        except TradingAgentsError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 409
+
+    @app.route("/api/research/batches/<batch_id>")
+    def api_research_batch(batch_id):
+        if (denied := _local_only()) is not None:
+            return denied
+        try:
+            batch = batch_research.get(batch_id)
+        except ValueError:
+            batch = None
+        return (jsonify(batch), 200) if batch else (jsonify({"error": "Unknown research batch"}), 404)
+
+    @app.route("/api/research/batches/<batch_id>/reports/<symbol>")
+    def api_research_batch_report(batch_id, symbol):
+        if (denied := _local_only()) is not None:
+            return denied
+        try:
+            report = batch_research.report(batch_id, symbol)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return (jsonify(report), 200) if report else (jsonify({"error": "No report for that stock"}), 404)
+
+    @app.route("/api/research/batches/<batch_id>/cancel", methods=["POST"])
+    def api_research_batch_cancel(batch_id):
+        if not batch_research.cancel(batch_id):
+            return jsonify({"error": "That batch is not running"}), 409
+        return jsonify({"cancelling": True})
+
     @app.route("/api/data-lab/status")
     def api_data_lab_status():
         try:
@@ -521,6 +607,60 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
     def _new_qlib_rank():
         from market.qlib_rank import QlibRankService
         return QlibRankService(Path(__file__).resolve().parent.parent)
+
+    @app.route("/orderflow")
+    def orderflow_page():
+        return render_template("orderflow.html")
+
+    @app.route("/screener")
+    def screener_page():
+        from market.screener import UNIVERSES, _llm_settings
+        llm = _llm_settings()
+        return render_template("screener.html", ai_model=llm["model"] if llm else None,
+                               universes=[(k, v[0]) for k, v in UNIVERSES.items()])
+
+    @app.route("/api/screener", methods=["POST"])
+    def api_screener():
+        import requests
+        from market.screener import ScreenerError, describe, interpret, run, validate
+
+        body = request.get_json(silent=True) or {}
+        try:
+            if isinstance(body.get("spec"), dict):      # re-run an edited spec without the AI step
+                spec = validate(body["spec"])
+                result = {"spec": spec, "description": describe(spec), "engine": "Edited filters", "notes": []}
+            else:
+                result = interpret(str(body.get("query") or ""), str(body.get("mode") or "auto"))
+            result.update(run(result["spec"]))
+            return jsonify(result)
+        except ScreenerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except requests.RequestException as exc:
+            logger.warning("Screener scan failed: %s", exc)
+            return jsonify({"error": f"TradingView scanner unavailable: {exc}"}), 502
+
+    @app.route("/api/orderflow")
+    def api_orderflow():
+        from datetime import date as _date
+        from market.order_flow import DEFAULT_ROW, SOURCE, build_bars, get_recorder, underlying_of
+
+        rec = get_recorder()
+        recorded = rec.recorded()
+        symbol = request.args.get("symbol") or next(iter(rec.symbols().values()), None) \
+            or (recorded[0]["symbol"] if recorded else None)
+        day_arg = request.args.get("date") or next((r["date"] for r in recorded if r["symbol"] == symbol), None)
+        try:
+            tf = int(request.args.get("tf", "5"))
+            row = float(request.args.get("row") or DEFAULT_ROW.get(underlying_of(symbol or ""), 5.0))
+            day = _date.fromisoformat(day_arg) if day_arg else datetime.now(IST).date()
+        except ValueError as exc:
+            return jsonify({"error": f"Bad parameter: {exc}"}), 400
+        if tf not in (1, 3, 5, 15, 30) or not 0.05 <= row <= 500:
+            return jsonify({"error": "tf must be 1, 3, 5, 15 or 30 and row 0.05-500"}), 400
+        ticks = rec.load(symbol, day) if symbol else []
+        return jsonify({"symbol": symbol, "date": day.isoformat(), "tf": tf, "row": row, "ticks": len(ticks),
+                        "bars": build_bars(ticks, tf, row), "recorded": recorded, "status": rec.status,
+                        "live_symbols": rec.symbols(), "source": SOURCE})
 
     @app.route("/qlib")
     def qlib_page():
@@ -787,6 +927,43 @@ def create_app(india_market=None, global_market=None, chart_data=None, pine_dir=
         shorts = [pick for pick in snapshot.get("shorts", []) if pick["score"] >= 80]
         signals = sum(pick["signal"] != "WATCH" for pick in longs + shorts)
         return jsonify(dict(snapshot, longs=longs, shorts=shorts, signals=signals))
+
+    @app.route("/api/picks/debate", methods=["POST"])
+    def api_picks_debate():
+        from market.llm import LLMError
+        from market.pick_debate import debate
+
+        body = request.get_json(silent=True) or {}
+        symbol, side = str(body.get("symbol") or "").upper(), str(body.get("side") or "").upper()
+        india = _service("india", _new_india_market)
+        heat = _service("heatmap", lambda: _new_heatmap(india))
+        snapshot = _service("picker", lambda: _new_picker(india, heat)).snapshot()
+        pick = next((p for p in snapshot.get("longs", []) + snapshot.get("shorts", [])
+                     if p["symbol"].upper() == symbol and p["side"] == side), None)
+        if pick is None:
+            return jsonify({"error": f"{symbol} {side} is not in the current Intraday Picks"}), 404
+        context = {"market_open": snapshot.get("market_open")}
+        try:
+            cues = _service("global_cues", _new_global_cues).snapshot()
+            if cues.get("cues"):
+                context["cues"] = f"{cues['label']} (score {cues['score']} of {cues['max_score']})"
+        except Exception as exc:
+            logger.info("Debate: global cues unavailable: %s", exc)
+        try:
+            ranking = _service("qlib_rank", _new_qlib_rank).ranking() or {}
+            row = next((r for r in ranking.get("ranking", []) if r["symbol"] == symbol), None)
+            if row:
+                context["qlib"] = (f"percentile {row['percentile']} (rank {row['rank']} of {len(ranking['ranking'])}, "
+                                   f"data through {ranking.get('data_through')})")
+        except (OSError, ValueError) as exc:
+            logger.info("Debate: Qlib ranking unavailable: %s", exc)
+        try:
+            return jsonify(debate(pick, context))
+        except LLMError as exc:
+            return jsonify({"error": str(exc)}), 503
+        except Exception as exc:
+            logger.warning("Pick debate failed: %s", exc)
+            return jsonify({"error": f"AI model unavailable: {exc}"}), 502
 
     @app.route("/api/market/india/chart")
     def api_market_india_chart():

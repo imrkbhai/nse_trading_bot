@@ -165,6 +165,7 @@ class TradingAgentsRunner:
             return
 
         completed = None
+        failed = None
         for line in result.stdout.splitlines():
             try:
                 envelope = json.loads(line)
@@ -173,10 +174,13 @@ class TradingAgentsRunner:
             event = envelope.get("event") if isinstance(envelope, dict) else None
             if isinstance(event, dict) and event.get("type") == "turn.completed":
                 completed = event
+            elif isinstance(event, dict) and event.get("type") in ("turn.failed", "agent.failed"):
+                err = event.get("error")
+                failed = err.get("message") if isinstance(err, dict) else str(err or "")
 
         if completed is None or result.returncode not in (0, 3):
-            detail = self._redact(result.stderr.strip())
-            error = detail[:_MAX_ERROR_LENGTH] if detail else (
+            detail = self._redact((failed or "").strip() or result.stderr.strip())
+            error = f"TradingAgents could not answer: {detail[:_MAX_ERROR_LENGTH]}" if detail else (
                 f"TradingAgents exited with status {result.returncode} without a completed research answer."
             )
             self._update(run_id, status="failed", error=error)

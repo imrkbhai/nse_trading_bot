@@ -44,6 +44,18 @@
   .candidate-scroll { overflow-x: auto; }
   .rs { color: #58a6ff; text-decoration: none; white-space: nowrap; }
   .rs:hover { text-decoration: underline; }
+  button.db { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  button.db:disabled { opacity: .6; cursor: wait; }
+  .debate { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 8px; font-size: .8rem; }
+  .debate .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .debate h4 { margin: 0 0 4px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }
+  .debate ul { margin: 0; }
+  .debate .verdict { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .debate .vtag { font-weight: 700; padding: 2px 9px; border-radius: 10px; text-transform: uppercase; font-size: .72rem; }
+  .vtag.take { background: rgba(63,185,80,.15); color: var(--green); } .vtag.wait { background: rgba(210,153,34,.15); color: var(--amber); }
+  .vtag.skip { background: rgba(248,81,73,.15); color: var(--red); }
+  .debate .small { color: var(--muted); font-size: .72rem; margin-top: 6px; }
+  @media (max-width: 700px) { .debate .cols2 { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -141,7 +153,9 @@ function card(p) {
       <span>Entry <b>${num(p.entry)}</b></span><span>SL <b style="color:var(--red)">${num(p.stop)}</b></span>
       <span>Target <b style="color:var(--green)">${num(p.target)}</b></span>
       <span>Trend <b>${esc(p.trend)}</b></span><span>vs MA5 <b>${pct(p.bias_ma5)}</b></span><span>Vol pace <b>${num(p.volume_pace, 1)}×</b></span>
-      ${qlibBadge(p.symbol)}<a class="rs" href="${researchUrl(p.symbol, {side: p.side, entry: p.entry, stop: p.stop, target: p.target})}" title="Pre-fill an AI Research brief for this setup">🔎 Research</a></div>
+      ${qlibBadge(p.symbol)}<a class="rs" href="${researchUrl(p.symbol, {side: p.side, entry: p.entry, stop: p.stop, target: p.target})}" title="Pre-fill an AI Research brief for this setup">🔎 Research</a>
+      <button class="rs db" type="button" data-debate="${esc(p.symbol)}" data-side="${esc(p.side)}" title="AI bull vs bear debate on this setup">⚖ Debate</button></div>
+    <div class="debate" hidden></div>
     <ul>${p.reasons.map(r => `<li class="ok">${esc(r)}</li>`).join('')}${p.risks.map(r => `<li class="bad">${esc(r)}</li>`).join('')}</ul>
   </div>`;
 }
@@ -150,10 +164,17 @@ function fill(id, list) {
   const el = document.getElementById(id);
   el.className = list.length ? '' : 'empty';
   el.innerHTML = list.length ? list.map(card).join('') : 'No setups scoring 80+ right now';
+  // Keep debates the user opened visible across refreshes.
+  el.querySelectorAll('[data-debate]').forEach(btn => {
+    const d = debates[`${btn.dataset.debate}|${btn.dataset.side}`];
+    if (d && d.open) { const box = btn.closest('.pick').querySelector('.debate'); box.hidden = false; box.innerHTML = debateHtml(d); }
+  });
 }
 
 document.querySelector('.cols').addEventListener('click', e => {
-  if (e.target.closest('a')) return;
+  const btn = e.target.closest('[data-debate]');
+  if (btn) { runDebate(btn); return; }
+  if (e.target.closest('a, .debate')) return;
   const r = e.target.closest('.row1');
   if (r) window.open(`/chart?symbol=${encodeURIComponent('NSE:' + r.dataset.symbol)}&tf=5`, '_blank', 'noopener');
 });
@@ -180,6 +201,42 @@ async function loadQlib() {
     const r = d.ranking;
     if (r && Array.isArray(r.ranking)) qlib = { asOf: r.data_through, bySymbol: Object.fromEntries(r.ranking.map(x => [x.symbol, x])) };
   } catch (e) { /* the Qlib ranking is optional */ }
+}
+
+// AI bull vs bear debate, rendered under the card; the server uses its own copy of the pick.
+const debates = {};
+function debateHtml(d) {
+  if (d.error) return `<div style="color:var(--amber)">${esc(d.error)}</div>`;
+  const list = xs => xs.map(x => `<li>${esc(x)}</li>`).join('');
+  return `<div class="cols2"><div><h4 style="color:var(--green)">🐂 Bull case</h4><ul>${list(d.bull)}</ul></div>
+    <div><h4 style="color:var(--red)">🐻 Bear case</h4><ul>${list(d.bear)}</ul></div></div>
+    <div class="verdict"><span class="vtag ${esc(d.verdict)}">${esc(d.verdict)}</span><span>Confidence <b>${d.confidence}%</b></span>
+      <span>${esc(d.summary)}</span></div>
+    ${d.invalidation ? `<div style="margin-top:4px"><b>Wrong if:</b> ${esc(d.invalidation)}</div>` : ''}
+    <div class="small">${esc(d.model)}${d.cached ? ' · cached' : ''} · ${esc(d.disclaimer)}</div>`;
+}
+async function runDebate(btn) {
+  const box = btn.closest('.pick').querySelector('.debate');
+  const key = `${btn.dataset.debate}|${btn.dataset.side}`;
+  if (!box.hidden && debates[key]) { box.hidden = true; debates[key].open = false; return; }
+  box.hidden = false;
+  if (debates[key] && !debates[key].error) { debates[key].open = true; box.innerHTML = debateHtml(debates[key]); return; }
+  btn.disabled = true;
+  box.innerHTML = '<span class="small">The bull and the bear are making their case…</span>';
+  try {
+    const res = await fetch('/api/picks/debate', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({symbol: btn.dataset.debate, side: btn.dataset.side})});
+    const d = await res.json();
+    debates[key] = res.ok ? d : {error: d.error || res.statusText};
+  } catch (e) { debates[key] = {error: e.message}; }
+  debates[key].open = true;
+  // The list may have refreshed while waiting: write into the card that is on the page now.
+  const live = document.querySelector(`[data-debate="${CSS.escape(btn.dataset.debate)}"][data-side="${CSS.escape(btn.dataset.side)}"]`);
+  const target = live ? live.closest('.pick').querySelector('.debate') : box;
+  target.hidden = false;
+  target.innerHTML = debateHtml(debates[key]);
+  if (live) live.disabled = false;
+  btn.disabled = false;
 }
 
 async function load() {

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order Flow · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { padding:16px 20px; }
+  h1 { font-size:1.35rem; margin:0; }
+  .muted { color:var(--muted); font-size:.82rem; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; justify-content:space-between; margin-bottom:10px; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  select, input { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font:inherit; }
+  input { width:80px; }
+  label { color:var(--muted); font-size:.8rem; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:6px 10px; margin:8px 0; font-size:.84rem; }
+  .status.ready { color:#7ee787; border-color:#3fb95066; } .status.error { color:#ffb4ad; border-color:#f8514966; }
+  .stats { display:flex; flex-wrap:wrap; gap:16px; font-size:.84rem; margin:6px 0 10px; font-variant-numeric:tabular-nums; }
+  .stats b { font-weight:700; } .up { color:var(--green); } .down { color:var(--red); }
+  .wrap { background:var(--panel); border:1px solid var(--border); border-radius:10px; overflow-x:auto; }
+  canvas { display:block; }
+  .note { border-left:3px solid var(--amber); padding:7px 11px; background:#d2992212; font-size:.8rem; color:var(--muted); margin-top:10px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:.76rem; color:var(--muted); margin-top:6px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div class="bar">
+    <div>
+      <h1><i class="bi bi-bar-chart-steps me-2" style="color:var(--blue)"></i>Order Flow <span class="muted">· footprint &amp; cumulative delta (prototype)</span></h1>
+      <div class="muted">Buy and sell volume at each price inside every bar, from index-futures ticks the bot records live from Fyers.</div>
+    </div>
+    <div class="controls">
+      <label for="session">Session</label><select id="session"></select>
+      <label for="tf">Bar</label>
+      <select id="tf"><option value="1">1m</option><option value="3">3m</option><option value="5" selected>5m</option><option value="15">15m</option><option value="30">30m</option></select>
+      <label for="row">Row (pts)</label><input id="row" type="number" min="0.05" step="0.05" placeholder="auto">
+      <label><input type="checkbox" id="auto" checked style="width:auto"> Live</label>
+    </div>
+  </div>
+  <div class="status" id="status" role="status">Loading…</div>
+  <div class="stats" id="stats"></div>
+  <div class="wrap" id="wrap"><canvas id="fp" height="560"></canvas></div>
+  <div class="legend">
+    <span>Cell: <b>sell × buy</b> volume (contracts)</span>
+    <span><i style="background:#3fb95066"></i>more buying</span><span><i style="background:#f8514966"></i>more selling</span>
+    <span><i style="border:1px solid #3fb950"></i>buy imbalance ≥3× (vs sell one row lower)</span>
+    <span><i style="border:1px solid #f85149"></i>sell imbalance ≥3× (vs buy one row higher)</span>
+    <span><i style="background:#58a6ff"></i>POC (most traded price)</span>
+  </div>
+  <div class="note">Prototype. Fyers sends snapshots, not every exchange trade, so several trades between two updates are counted together and each is classed as buying (at/above the ask) or selling (at/below the bid). Delta is an approximation, and there is no history before the bot started recording. Market data only; nothing is traded.</div>
+</main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const fmt = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(Math.round(v));
+  const sgn = v => (v > 0 ? '+' : '') + fmt(v);
+  let data = null, timer = null;
+
+  function sessions(recorded, live) {
+    const sel = $('session'), cur = sel.value;
+    const opts = recorded.map(r => `${r.symbol}|${r.date}`);
+    for (const s of Object.values(live || {})) {
+      const today = new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Kolkata'});
+      if (!opts.includes(`${s}|${today}`)) opts.unshift(`${s}|${today}`);
+    }
+    sel.innerHTML = opts.map(o => `<option value="${o}">${o.split('|')[0].replace('NSE:', '')} · ${o.split('|')[1]}</option>`).join('')
+      || '<option value="">No recordings yet</option>';
+    if (opts.includes(cur)) sel.value = cur;
+  }
+
+  function draw() {
+    const cv = $('fp'), g = cv.getContext('2d');
+    const bars = (data && data.bars) || [];
+    const colW = 118, left = 64, top = 10, deltaH = 120, gap = 22;
+    const width = Math.max($('wrap').clientWidth, left + bars.length * colW + 20);
+    const dpr = window.devicePixelRatio || 1;
+    const H = 560;
+    cv.style.width = width + 'px'; cv.width = width * dpr; cv.height = H * dpr;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, width, H);
+    if (!bars.length) {
+      g.fillStyle = '#8b949e'; g.font = '13px Segoe UI';
+      g.fillText('No bars for this session yet. Recording runs 09:10–15:35 IST on trading days while the bot is running.', 20, 40);
+      return;
+    }
+    const row = data.row;
+    const hi = Math.max(...bars.map(b => b.high)), lo = Math.min(...bars.map(b => b.low));
+    const rowsN = Math.round((Math.floor(hi / row) * row - Math.floor(lo / row) * row) / row) + 1;
+    const fpH = H - top - deltaH - gap - 24;
+    const cellH = Math.max(4, Math.min(18, fpH / rowsN));
+    const yOf = p => top + (Math.floor(hi / row) * row - Math.floor(p / row) * row) / row * cellH;
+
+    // Price axis.
+    g.font = '10px Segoe UI'; g.fillStyle = '#8b949e'; g.textAlign = 'right';
+    const step = Math.max(1, Math.ceil(14 / cellH));
+    for (let i = 0; i < rowsN; i += step) {
+      const p = Math.floor(hi / row) * row - i * row;
+      g.fillText(p.toFixed(row < 1 ? 2 : 0), left - 6, top + i * cellH + cellH * 0.75);
+    }
+    const maxCell = Math.max(1, ...bars.flatMap(b => b.levels.map(l => l.buy + l.sell)));
+    g.textAlign = 'center';
+    bars.forEach((b, i) => {
+      const x = left + i * colW;
+      for (const l of b.levels) {
+        const y = yOf(l.price), tot = l.buy + l.sell, net = l.buy - l.sell;
+        const alpha = 0.12 + 0.55 * Math.min(1, tot / maxCell);
+        g.fillStyle = net >= 0 ? `rgba(63,185,80,${alpha})` : `rgba(248,81,73,${alpha})`;
+        g.fillRect(x + 4, y, colW - 12, cellH - 1);
+        if (l.price === b.poc) { g.fillStyle = '#58a6ff'; g.fillRect(x + 2, y, 2, cellH - 1); }
+        if (l.buy_imb) { g.strokeStyle = '#3fb950'; g.strokeRect(x + (colW - 8) / 2 + 2, y + 0.5, (colW - 12) / 2, cellH - 2); }
+        if (l.sell_imb) { g.strokeStyle = '#f85149'; g.strokeRect(x + 4.5, y + 0.5, (colW - 12) / 2, cellH - 2); }
+        if (cellH >= 11) {
+          g.fillStyle = '#e6edf3'; g.font = `${Math.min(11, cellH - 2)}px Consolas, monospace`;
+          g.fillText(`${fmt(l.sell)} × ${fmt(l.buy)}`, x + colW / 2 - 2, y + cellH - 3);
+        }
+      }
+      // Candle body outline (open-close) and high-low wick on the right edge of the column.
+      const cx = x + colW - 6;
+      g.strokeStyle = b.close >= b.open ? '#3fb950' : '#f85149';
+      g.beginPath(); g.moveTo(cx, yOf(b.high)); g.lineTo(cx, yOf(b.low) + cellH); g.stroke();
+      // Bar footer: delta and volume.
+      const fy = top + fpH + 14;
+      g.font = '11px Segoe UI'; g.fillStyle = b.delta >= 0 ? '#3fb950' : '#f85149';
+      g.fillText(`Δ ${sgn(b.delta)}`, x + colW / 2, fy);
+      g.fillStyle = '#8b949e';
+      g.fillText(new Date(b.time * 1000).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false}) + ` · ${fmt(b.volume)}`, x + colW / 2, fy + 13);
+    });
+
+    // Cumulative delta panel.
+    const py = H - deltaH, cds = bars.map(b => b.cum_delta);
+    const cmax = Math.max(0, ...cds), cmin = Math.min(0, ...cds), span = (cmax - cmin) || 1;
+    const yc = v => py + 8 + (cmax - v) / span * (deltaH - 20);
+    g.strokeStyle = '#30363d'; g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(left, yc(0)); g.lineTo(width, yc(0)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#8b949e'; g.textAlign = 'right'; g.font = '10px Segoe UI';
+    g.fillText('Cum Δ', left - 6, py + 14); g.fillText(sgn(cmax), left - 6, yc(cmax) + 4); g.fillText(sgn(cmin), left - 6, yc(cmin));
+    bars.forEach((b, i) => {
+      const x = left + i * colW + colW / 2;
+      g.fillStyle = b.delta >= 0 ? 'rgba(63,185,80,.35)' : 'rgba(248,81,73,.35)';
+      const y0 = yc(0), y1 = yc(b.cum_delta);
+      g.fillRect(x - 10, Math.min(y0, y1), 20, Math.abs(y1 - y0) || 1);
+    });
+    g.strokeStyle = '#58a6ff'; g.lineWidth = 2; g.beginPath();
+    bars.forEach((b, i) => { const x = left + i * colW + colW / 2; i ? g.lineTo(x, yc(b.cum_delta)) : g.moveTo(x, yc(b.cum_delta)); });
+    g.stroke(); g.lineWidth = 1;
+    $('wrap').scrollLeft = $('wrap').scrollWidth;
+  }
+
+  async function load() {
+    clearTimeout(timer);
+    const [symbol, date] = ($('session').value || '|').split('|');
+    const q = new URLSearchParams({tf: $('tf').value});
+    if (symbol) q.set('symbol', symbol);
+    if (date) q.set('date', date);
+    if ($('row').value) q.set('row', $('row').value);
+    try {
+      const res = await fetch('/api/orderflow?' + q, {cache: 'no-store'});
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      sessions(data.recorded || [], data.live_symbols);
+      if (data.symbol && data.date) $('session').value = `${data.symbol}|${data.date}`;
+      if (!$('row').value) $('row').placeholder = `auto ${data.row}`;
+      const st = data.status || {};
+      $('status').className = 'status' + (st.connected ? ' ready' : st.state === 'error' ? ' error' : '');
+      $('status').textContent = `${st.message || ''}${st.last_tick ? ` · last tick ${st.last_tick.slice(11)}` : ''} · ${data.ticks} snapshots in this session · ${data.source}`;
+      const b = data.bars, last = b[b.length - 1];
+      $('stats').innerHTML = last ? `<span>${data.symbol.replace('NSE:', '')} <b>${last.close}</b></span>
+        <span>Session volume <b>${fmt(b.reduce((s, x) => s + x.volume, 0))}</b></span>
+        <span>Cum delta <b class="${last.cum_delta >= 0 ? 'up' : 'down'}">${sgn(last.cum_delta)}</b></span>
+        <span>Last bar Δ <b class="${last.delta >= 0 ? 'up' : 'down'}">${sgn(last.delta)}</b></span>
+        <span>Bars <b>${b.length}</b></span>` : '';
+      draw();
+    } catch (e) {
+      $('status').className = 'status error';
+      $('status').textContent = `Order flow unavailable: ${e.message}`;
+    }
+    if ($('auto').checked && data && data.status && data.status.connected) timer = setTimeout(load, 5000);
+  }
+  ['session', 'tf', 'row'].forEach(id => $(id).addEventListener('change', load));
+  $('auto').addEventListener('change', load);
+  window.addEventListener('resize', draw);
+  load();
+})();
+</script>
+</body>
+</html>

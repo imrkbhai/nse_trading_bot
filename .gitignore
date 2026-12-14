@@ -16,6 +16,7 @@ signal_history/
 data/eod2_data/
 data/qlib_nse/
 data/intraday_cache/
+data/orderflow/
 *.db
 *.db-shm
 *.db-wal

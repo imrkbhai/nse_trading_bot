@@ -144,6 +144,28 @@ class TradingAgentsRunnerTests(unittest.TestCase):
             self.assertNotIn("test-secret", result["error"])
             self.assertIn("[redacted]", result["error"])
 
+    def test_failed_turn_reason_from_json_output_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "third_party" / "tradingagents" / "dist" / "cli" / "main.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("// built test CLI", encoding="utf-8")
+            runner = TradingAgentsRunner(root)
+            stdout = json.dumps({"event": {"type": "turn.failed", "error": {
+                "kind": "rate_limited", "message": "You exceeded your current quota"}}}) + "\n"
+            failed = subprocess.CompletedProcess(args=[], returncode=1, stdout=stdout, stderr="")
+            with (
+                patch("dashboard.tradingagents.shutil.which", return_value="node.exe"),
+                patch("dashboard.tradingagents.subprocess.run", return_value=failed),
+            ):
+                started = runner.start({"question": "Analyze TCS"})
+                deadline = time.monotonic() + 2
+                result = runner.get(started["id"])
+                while result["status"] in {"queued", "running"} and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    result = runner.get(started["id"])
+            self.assertEqual(result["error"], "TradingAgents could not answer: You exceeded your current quota")
+
 
 if __name__ == "__main__":
     unittest.main()

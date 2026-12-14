@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Screener · NSE Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3;
+          --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI',system-ui,sans-serif; }
+  main { max-width:1250px; margin:auto; padding:22px; }
+  h1 { font-size:1.45rem; margin:0; } h2 { font-size:1.05rem; margin:20px 0 6px; }
+  .muted { color:var(--muted); font-size:.84rem; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin:12px 0; }
+  textarea { width:100%; min-height:70px; background:var(--panel2); color:var(--text); border:1px solid var(--border);
+             border-radius:8px; padding:10px; font:inherit; resize:vertical; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-top:8px; }
+  .button { background:#1f6feb33; color:var(--text); border:1px solid #388bfd77; border-radius:6px; padding:7px 14px; cursor:pointer; font:inherit; }
+  .button:hover { border-color:var(--blue); } .button:disabled { opacity:.55; cursor:wait; }
+  .chip { display:inline-block; background:var(--panel2); border:1px solid var(--border); border-radius:14px; padding:3px 10px;
+          margin:3px 4px 3px 0; font-size:.8rem; cursor:pointer; color:var(--text); }
+  .chip:hover { border-color:var(--blue); }
+  .spec li { margin:2px 0; } .spec { margin:6px 0 0; padding-left:18px; }
+  .status { border:1px solid var(--border); border-radius:7px; color:var(--muted); padding:8px 10px; margin:10px 0; }
+  .status.error { color:#ffb4ad; border-color:#f8514966; } .status.ready { color:#7ee787; border-color:#3fb95066; }
+  .table-wrap { overflow:auto; max-height:620px; border:1px solid var(--border); border-radius:7px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th,td { border-bottom:1px solid #252b33; padding:7px 10px; text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-transform:uppercase; font-size:.68rem; }
+  th:nth-child(-n+2),td:nth-child(-n+2) { text-align:left; }
+  td a { color:var(--blue); text-decoration:none; } td a:hover { text-decoration:underline; }
+  .up { color:var(--green); } .down { color:var(--red); }
+  details summary { cursor:pointer; color:var(--muted); font-size:.82rem; }
+  pre { background:#0b0d12; border:1px solid var(--border); border-radius:7px; padding:8px; font-size:.78rem; white-space:pre-wrap; }
+  select { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font:inherit; }
+</style>
+</head>
+<body>
+{% include "_nav.html" %}
+<main>
+  <div>
+    <h1><i class="bi bi-funnel me-2" style="color:var(--blue)"></i>AI Screener</h1>
+    <div class="muted">Describe a screen in plain English; it runs on live NSE data from TradingView's scanner.
+      {% if ai_model %}Translated by your AI model <b>{{ ai_model }}</b>, with the built-in parser as fallback.
+      {% else %}Using the built-in phrase parser (set <code>SCREENER_LLM_MODEL</code> to use an AI model).{% endif %}</div>
+  </div>
+
+  <section class="panel">
+    <textarea id="query" maxlength="500" placeholder="e.g. NIFTY 500 stocks above their 200-day average, RSI under 40, volume up 2x today"></textarea>
+    <div class="row">
+      <div>
+        <span class="muted">Examples:</span>
+        <span class="chip">NIFTY 500 stocks above their 200-day average, RSI under 40, volume up 2x today</span>
+        <span class="chip">Bank stocks near their 52-week high with high volume</span>
+        <span class="chip">Midcap 150 with MACD above signal, ADX above 25, market cap above 20000 crore</span>
+        <span class="chip">Top 10 gainers in NIFTY 50 up more than 2% today</span>
+        <span class="chip">Oversold pharma stocks below the 50-day average</span>
+        <span class="chip">Smallcap 250 gapped up with volume 3x</span>
+      </div>
+      <div>
+        <select id="mode" aria-label="Translation">
+          <option value="auto">Auto</option><option value="ai">AI model</option><option value="rules">Built-in parser</option>
+        </select>
+        <button class="button" id="runBtn" type="button"><i class="bi bi-search"></i> Screen</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="status" id="status" role="status">Describe what you're looking for and press Screen.</div>
+
+  <section id="result" hidden>
+    <div class="panel">
+      <b>Understood as</b> <span class="muted" id="engine"></span>
+      <ul class="spec" id="spec"></ul>
+      <div class="muted" id="notes"></div>
+      <details style="margin-top:8px"><summary>Edit filters (JSON)</summary>
+        <pre contenteditable="true" id="specJson" spellcheck="false"></pre>
+        <button class="button" id="rerunBtn" type="button">Run edited filters</button>
+      </details>
+    </div>
+    <h2>Matches <span class="muted" id="count"></span></h2>
+    <div class="table-wrap"><table><thead id="thead"></thead><tbody id="rows"></tbody></table></div>
+    <div class="muted" style="margin-top:8px">Watchlist for research, not a trade signal; no orders are placed. Data: TradingView scanner, which can be delayed.</div>
+  </section>
+</main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = (v, key) => {
+    if (v == null || v === '') return '—';
+    if (typeof v !== 'number') return esc(v);
+    if (key === 'market_cap_basic') return (v / 1e7).toLocaleString('en-IN', {maximumFractionDigits: 0});
+    if (key === 'volume' || key.startsWith('average_volume')) return v.toLocaleString('en-IN', {maximumFractionDigits: 0});
+    return v.toLocaleString('en-IN', {maximumFractionDigits: Math.abs(v) >= 100 ? 1 : 2});
+  };
+  const signed = ['change', 'Perf.W', 'Perf.1M', 'Perf.3M', 'Perf.Y', 'gap'];
+
+  function setStatus(t, k) { $('status').textContent = t; $('status').className = 'status' + (k ? ' ' + k : ''); }
+
+  function render(d) {
+    $('result').hidden = false;
+    $('engine').textContent = `· ${d.engine}`;
+    $('spec').innerHTML = d.description.map(x => `<li>${esc(x)}</li>`).join('');
+    $('notes').textContent = (d.notes || []).join(' ');
+    $('specJson').textContent = JSON.stringify(d.spec, null, 2);
+    const cols = d.columns.map(c => c.key === 'market_cap_basic' ? {...c, label: 'Market cap (₹ cr)'} : c);
+    $('thead').innerHTML = `<tr><th>Symbol</th><th>Sector</th>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}<th></th></tr>`;
+    $('rows').innerHTML = d.rows.map(r => `<tr>
+      <td><a href="/pine-chart?symbol=${encodeURIComponent('NSE:' + r.symbol)}&tf=D" title="${esc(r.description)}">${esc(r.symbol)}</a></td>
+      <td class="muted">${esc(r.sector || '')}</td>
+      ${cols.map(c => `<td class="${signed.includes(c.key) ? (r[c.key] > 0 ? 'up' : r[c.key] < 0 ? 'down' : '') : ''}">${fmt(r[c.key], c.key)}</td>`).join('')}
+      <td><a href="/ai-research?symbol=${encodeURIComponent(r.symbol)}&focus=company">🔎 Research</a></td></tr>`).join('')
+      || `<tr><td colspan="${cols.length + 3}" class="muted" style="text-align:left">No stocks match right now. Try loosening a filter.</td></tr>`;
+    const local = d.spec.filters.some(f => f.op === 'within_pct');
+    $('count').textContent = `· ${d.rows.length} shown` + (d.matched != null && !local ? ` of ${d.matched} matching` : '');
+    setStatus(`Done · ${d.source}`, 'ready');
+  }
+
+  async function post(payload) {
+    $('runBtn').disabled = $('rerunBtn').disabled = true;
+    setStatus('Screening…');
+    try {
+      const res = await fetch('/api/screener', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.statusText);
+      render(d);
+    } catch (e) { setStatus(e.message, 'error'); }
+    finally { $('runBtn').disabled = $('rerunBtn').disabled = false; }
+  }
+
+  $('runBtn').addEventListener('click', () => post({query: $('query').value, mode: $('mode').value}));
+  $('query').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('runBtn').click(); });
+  document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => { $('query').value = c.textContent; $('runBtn').click(); }));
+  $('rerunBtn').addEventListener('click', () => {
+    try { post({spec: JSON.parse($('specJson').textContent)}); }
+    catch (e) { setStatus(`Filters are not valid JSON: ${e.message}`, 'error'); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -91,6 +91,9 @@ class Config:
 
     # Optional OpenBB data enrichment; Fyers remains authoritative for NSE and orders.
     OPENBB_ENABLED: bool = os.getenv("OPENBB_ENABLED", "false").strip().lower() == "true"
+    # Order flow prototype: records index-futures ticks from the Fyers live feed (no REST requests).
+    ORDERFLOW_ENABLED: bool = os.getenv("ORDERFLOW_ENABLED", "true").strip().lower() == "true"
+    ORDERFLOW_UNDERLYINGS: str = os.getenv("ORDERFLOW_UNDERLYINGS", "NIFTY,BANKNIFTY")
 
     # ── FNO Options (fno_main.py) ──────────────────────────────────────────
     # Fyers symbol format: NSE:NIFTY7JUL24000CE  /  NSE:NIFTY50-INDEX
