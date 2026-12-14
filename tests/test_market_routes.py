@@ -165,57 +165,15 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(scan.status_code, 202)
         self.assertTrue(self.data_lab.pattern_scan_started)
 
-    def test_upstream_market_lab_alias_redirects_to_in_process_dashboard(self):
-        response = self.client.get("/market-lab-upstream")
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], "/market-lab")
-        remote = self.client.get(
-            "/market-lab", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
-        )
-        self.assertEqual(remote.status_code, 403)
-
-    def test_market_lab_serves_vendored_pages_and_namespaces_api_calls(self):
+    def test_market_lab_serves_native_page_and_proxy_is_gone(self):
         page = self.client.get("/market-lab")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn('<base href="/market-lab/">', html)
-        self.assertEqual(html.count('id="gnBar"'), 1)
-        self.assertIn('class="gn-menu-item gn-active" role="menuitem" href="/market-lab"', html)
-        self.assertLess(html.index('id="gnBar"'), html.index('id="smart-host"'))
-        self.assertIn("fetch('/api/health'", html)      # the nav's status call is not rewritten to the upstream API
-        self.assertIn("/market-lab/smart.html", html)
-        smart = self.client.get("/market-lab/smart.html").get_data(as_text=True)
-        self.assertIn("Smart Money", smart)
-        self.assertNotIn('id="gnBar"', smart)
-        self.assertIn("/api/market-lab/upstream/sm/live", smart)
-        sector = self.client.get("/market-lab/sector.html").get_data(as_text=True)
-        self.assertIn("/api/market-lab/upstream/status", sector)
-        self.assertEqual(self.client.get("/market-lab/sector.html").status_code, 200)
-        self.assertEqual(self.client.get("/market-lab/lab.html").status_code, 200)
-        self.assertEqual(self.client.get("/market-lab/not-a-page").status_code, 404)
-
-        source = type("FakeMarketLab", (), {
-            "dispatch_api": lambda self, path, params: {
-                "path": path,
-                "params": params,
-                "ready": True,
-            },
-        })()
-        with patch("dashboard.routes.market.start_market_lab_source", return_value=source), patch(
-            "dashboard.routes.market.market_lab_startup_error", return_value=None
-        ):
-            status = self.client.get("/api/market-lab/upstream/status?scope=local")
-        self.assertEqual(status.status_code, 200)
-        self.assertEqual(status.get_json(), {
-            "path": "/api/status",
-            "params": {"scope": "local"},
-            "ready": True,
-        })
-
-        remote = self.client.get(
-            "/api/market-lab/upstream/status", environ_overrides={"REMOTE_ADDR": "192.168.1.50"}
-        )
-        self.assertEqual(remote.status_code, 403)
+        self.assertIn('data-tab="smart"', html)
+        self.assertNotIn("market-lab-upstream", html)
+        self.assertEqual(self.client.get("/market-lab/native").headers["Location"], "/market-lab")
+        for gone in ("/market-lab-upstream", "/market-lab/smart.html", "/api/market-lab/upstream/status"):
+            self.assertEqual(self.client.get(gone).status_code, 404, gone)
 
     def test_native_company_notes_use_vendored_research(self):
         source = type("FakeMarketLab", (), {

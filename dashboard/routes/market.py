@@ -10,11 +10,7 @@ import time
 from datetime import datetime, timezone
 from flask import Response, abort, jsonify, redirect, render_template, request
 from shared_state import state
-from market.market_lab_source import (
-    MARKET_LAB_WEB_DIR,
-    market_lab_startup_error,
-    start_market_lab_source,
-)
+from market.market_lab_source import market_lab_startup_error, start_market_lab_source
 
 from dashboard.app import IST, _is_loopback, _new_india_market, logger
 
@@ -129,70 +125,12 @@ def register(app, ctx):
     def heatmap_page():
         return render_template("heatmap.html")
 
+    @app.route("/market-lab")
+    def market_lab_page():
+        return render_template("market_lab.html")
+
     @app.route("/market-lab/native")
     def native_market_lab_page():
-        return render_template("market_lab.html", show_upstream_link=_is_loopback(request.remote_addr))
-
-    @app.route("/market-lab", defaults={"page_name": ""})
-    @app.route("/market-lab/<path:page_name>")
-    def market_lab_page(page_name):
-        if not _is_loopback(request.remote_addr):
-            return "Market Lab is available only on this computer.", 403
-        filename = page_name or "index.html"
-        if filename not in {"index.html", "smart.html", "sector.html", "lab.html"}:
-            abort(404)
-        try:
-            page = (MARKET_LAB_WEB_DIR / filename).read_text(encoding="utf-8")
-        except OSError as exc:
-            logger.exception("Could not read vendored Market Lab page %s", filename)
-            return Response(f"Market Lab page unavailable: {exc}", status=500, mimetype="text/plain")
-
-        if filename == "index.html":
-            page = re.sub(
-                r"(<head\b[^>]*>)",
-                r'\1<base href="/market-lab/">',
-                page,
-                count=1,
-                flags=re.IGNORECASE,
-            )
-        page = re.sub(r"""(["'`])/api/""", r"\1/api/market-lab/upstream/", page)
-        page = re.sub(
-            r"""(["'`])/(smart|sector|lab)\.html""",
-            r"\1/market-lab/\2.html",
-            page,
-        )
-        if filename == "index.html":
-            # Added after the URL rewrites so the nav keeps calling the dashboard's own /api/health.
-            # Embedded sections live in shadow roots, so only the top-level page gets the shared nav.
-            nav = render_template("_nav.html")
-            page = re.sub(r"(<body\b[^>]*>)", lambda match: match.group(1) + nav, page, count=1, flags=re.IGNORECASE)
-        return Response(page, mimetype="text/html")
-
-    @app.route("/api/market-lab/upstream/<path:api_path>")
-    def api_market_lab_upstream(api_path):
-        if not _is_loopback(request.remote_addr):
-            return jsonify({"error": "Market Lab API is available only on this computer"}), 403
-        try:
-            source = start_market_lab_source()
-        except Exception as exc:
-            logger.exception("Could not load vendored Market Lab")
-            return jsonify({"error": f"Market Lab initialization failed: {exc}"}), 503
-        startup_error = market_lab_startup_error()
-        if startup_error:
-            return jsonify({"error": f"Market Lab initialization failed: {startup_error}"}), 503
-        try:
-            payload = source.dispatch_api(f"/api/{api_path}", request.args.to_dict(flat=True))
-        except Exception as exc:
-            logger.exception("Market Lab API failed for %s", api_path)
-            return jsonify({"error": str(exc)}), 500
-        if payload is None:
-            return jsonify({"error": "Unknown Market Lab API endpoint"}), 404
-        return Response(json.dumps(payload, default=str), mimetype="application/json")
-
-    @app.route("/market-lab-upstream")
-    def upstream_market_lab_page():
-        if not _is_loopback(request.remote_addr):
-            return "Market Lab is available only on this computer.", 403
         return redirect("/market-lab")
 
     @app.route("/api/market-lab/research")

@@ -6,7 +6,6 @@ import threading
 from pathlib import Path
 
 MARKET_LAB_DIR = Path(__file__).resolve().parents[1] / "third_party" / "market-lab"
-MARKET_LAB_WEB_DIR = MARKET_LAB_DIR / "web"
 _MODULE_NAME = "_nse_trading_bot_market_lab_source"
 _LOCK = threading.Lock()
 _APP = None

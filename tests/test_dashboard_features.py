@@ -194,7 +194,7 @@ class DashboardRouteTests(unittest.TestCase):
             close_app_stores(app)
 
     def test_market_lab_page_and_fyers_live_endpoint(self):
-        native = self.client.get("/market-lab/native")
+        native = self.client.get("/market-lab")
         self.assertEqual(native.status_code, 200)
         native_html = native.get_data(as_text=True)
         for label in ("Smart Money", "Sector Map", "Charts", "Company Notes", "Swing Lab"):
@@ -395,7 +395,7 @@ class DashboardRouteTests(unittest.TestCase):
         root = self.client.get("/")
         self.assertEqual(root.status_code, 302)
         self.assertEqual(root.headers["Location"], "/terminal")       # the NSE BOT tab is the Terminal
-        for path in ("/performance", "/terminal", "/chart", "/market-lab/native"):
+        for path in ("/performance", "/terminal", "/chart", "/market-lab"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
