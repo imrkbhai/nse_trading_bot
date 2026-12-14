@@ -131,10 +131,12 @@ def register(app, ctx):
         return render_template("heatmap.html")
 
     @app.route("/market-lab")
-    @app.route("/market-lab/native")
     def market_lab_page():
-        # Market Lab is now part of Data Lab.
-        return redirect("/data-lab")
+        return render_template("market_lab.html")
+
+    @app.route("/market-lab/native")
+    def native_market_lab_page():
+        return redirect("/market-lab")
 
     @app.route("/api/market-lab/research")
     def api_market_lab_research():
