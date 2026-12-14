@@ -21,6 +21,36 @@ def rewrite_market_lab_page(html: str) -> str:
     html = re.sub(r"""(["'`])/api/""", r"\1/api/market-lab/upstream/", html)
     return re.sub(r"""(["'`])/(smart|sector|lab)\.html""", r"\1/market-lab/\2.html", html)
 
+
+# "Angel One API" button in place of Smart Money's market status (hidden; the dashboard header shows it). It opens
+# upstream's own Live prices dialog (via its hidden "How it works" button), where the SmartAPI keys are entered.
+_ML_ANGEL_BUTTON = """<script>
+(() => {
+  const label = s => !s ? "\\u26a1 Angel One API" : s.mode === "angel"
+    ? "\\u26a1 Angel One \\u00b7 " + (s.error ? "error" : (s.state || "on")) : "\\u26a1 Angel One API \\u00b7 off";
+  const status = () => fetch("/api/market-lab/upstream/rt/status", {cache: "no-store"}).then(r => r.json()).catch(() => null);
+  const button = () => document.getElementById("smart-host")?.shadowRoot?.getElementById("nsebot-angel");
+  const refresh = async () => { const b = button(); if (b) { const s = await status(); b.textContent = label(s); b.title = s && s.error ? s.error : "Set up your Angel One SmartAPI keys for real-time prices (market data only; no orders)"; } };
+  function place() {
+    const root = document.getElementById("smart-host")?.shadowRoot, live = root && root.getElementById("live");
+    if (!live) return false;
+    if (root.getElementById("nsebot-angel")) return true;
+    const box = document.createElement("div");
+    box.style.cssText = "display:flex;flex-direction:column;align-items:flex-end;gap:6px";
+    const b = document.createElement("button");
+    b.id = "nsebot-angel"; b.type = "button"; b.className = "rp"; b.textContent = label(null);
+    b.addEventListener("click", () => document.getElementById("srchow")?.click());
+    live.parentNode.insertBefore(box, live); box.append(b, live);
+    live.style.display = "none";     // market status/time is already in the dashboard header
+    refresh();
+    return true;
+  }
+  const t = setInterval(() => { if (place()) clearInterval(t); }, 500);
+  setTimeout(() => clearInterval(t), 120000);
+  setInterval(refresh, 30000);
+})();
+</script>"""
+
 from dashboard.app import IST, _is_loopback, _new_india_market, logger
 
 
@@ -174,9 +204,10 @@ def register(app, ctx):
             # Embedded sections live in shadow roots, so only the top-level page gets the shared nav.
             nav = render_template("_nav.html")
             html = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + nav, html, count=1, flags=re.IGNORECASE)
-            # Hide upstream's Live prices source bar and disclaimer strip (prices stay on the free feed).
+            # Hide upstream's Live prices source bar and disclaimer strip; the Angel One button below replaces it.
             html = re.sub(r"(</head>)", "<style>#top{display:none!important}</style>\\1", html, count=1,
                           flags=re.IGNORECASE)
+            html = re.sub(r"(</body>)", lambda m: _ML_ANGEL_BUTTON + m.group(1), html, count=1, flags=re.IGNORECASE)
         return Response(html, mimetype="text/html")
 
     @app.route("/api/market-lab/upstream/<path:api_path>", methods=["GET", "POST"])

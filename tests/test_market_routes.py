@@ -193,6 +193,8 @@ class MarketRouteTests(unittest.TestCase):
             self.assertIn('"/market-lab/smart.html"', html)
             self.assertIn("Free data · delayed", html)
             self.assertIn("#top{display:none!important}", html)    # Live prices bar + disclaimer hidden
+            self.assertIn('getElementById("srchow")?.click()', html)  # Angel One button opens the setup dialog
+            self.assertIn('live.style.display = "none"', html)        # Smart Money's market status hidden
             self.assertEqual(html.count('id="gnBar"'), 1)
             self.assertIn('gn-active" role="menuitem" href="/market-lab"', html)
             self.assertEqual(self.client.get("/market-lab/evil.html").status_code, 404)
