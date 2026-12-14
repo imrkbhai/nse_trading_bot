@@ -165,13 +165,14 @@ class MarketRouteTests(unittest.TestCase):
         self.assertEqual(scan.status_code, 202)
         self.assertTrue(self.data_lab.pattern_scan_started)
 
-    def test_market_lab_serves_native_page_and_proxy_is_gone(self):
-        page = self.client.get("/market-lab")
-        self.assertEqual(page.status_code, 200)
-        html = page.get_data(as_text=True)
+    def test_market_lab_is_part_of_data_lab_and_proxy_is_gone(self):
+        for old in ("/market-lab", "/market-lab/native"):
+            self.assertEqual(self.client.get(old).headers["Location"], "/data-lab", old)
+        html = self.client.get("/data-lab").get_data(as_text=True)
         self.assertIn('data-tab="smart"', html)
+        self.assertIn('data-tab="nse"', html)                  # former Data Lab panels, started on first open
+        self.assertIn("window.startDataLab", html)
         self.assertNotIn("market-lab-upstream", html)
-        self.assertEqual(self.client.get("/market-lab/native").headers["Location"], "/market-lab")
         for gone in ("/market-lab-upstream", "/market-lab/smart.html", "/api/market-lab/upstream/status"):
             self.assertEqual(self.client.get(gone).status_code, 404, gone)
 

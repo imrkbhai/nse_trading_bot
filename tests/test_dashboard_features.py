@@ -194,7 +194,7 @@ class DashboardRouteTests(unittest.TestCase):
             close_app_stores(app)
 
     def test_market_lab_page_and_fyers_live_endpoint(self):
-        native = self.client.get("/market-lab")
+        native = self.client.get("/data-lab")
         self.assertEqual(native.status_code, 200)
         native_html = native.get_data(as_text=True)
         for label in ("Smart Money", "Sector Map", "Charts", "Company Notes", "Swing Lab"):
@@ -395,7 +395,7 @@ class DashboardRouteTests(unittest.TestCase):
         root = self.client.get("/")
         self.assertEqual(root.status_code, 302)
         self.assertEqual(root.headers["Location"], "/terminal")       # the NSE BOT tab is the Terminal
-        for path in ("/performance", "/terminal", "/chart", "/market-lab"):
+        for path in ("/performance", "/terminal", "/chart", "/data-lab"):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('id="gnBar"', html, path)
             self.assertIn('href="/performance"', html, path)
@@ -408,7 +408,8 @@ class DashboardRouteTests(unittest.TestCase):
             self.assertNotIn('<span>Terminal</span>', html, path)
             self.assertNotIn('href="/watchlist"', html, path)
             self.assertIn('href="/chart"', html, path)
-            self.assertIn('href="/market-lab"', html, path)
+            self.assertIn('href="/data-lab"', html, path)
+            self.assertNotIn('href="/market-lab"', html, path)
             self.assertNotIn('href="/agent-board"', html, path)
             self.assertNotIn('href="/resources"', html, path)
             self.assertNotIn('href="/wickline"', html, path)
