@@ -201,8 +201,8 @@ class MarketRouteTests(unittest.TestCase):
                 "ready": True,
             },
         })()
-        with patch("dashboard.app.start_market_lab_source", return_value=source), patch(
-            "dashboard.app.market_lab_startup_error", return_value=None
+        with patch("dashboard.routes.market.start_market_lab_source", return_value=source), patch(
+            "dashboard.routes.market.market_lab_startup_error", return_value=None
         ):
             status = self.client.get("/api/market-lab/upstream/status?scope=local")
         self.assertEqual(status.status_code, 200)
@@ -238,8 +238,8 @@ class MarketRouteTests(unittest.TestCase):
 
         invalid = self.client.get("/api/market-lab/research?symbol=../TCS")
         self.assertEqual(invalid.status_code, 400)
-        with patch("dashboard.app.start_market_lab_source", return_value=source), patch(
-            "dashboard.app.market_lab_startup_error", return_value=None
+        with patch("dashboard.routes.market.start_market_lab_source", return_value=source), patch(
+            "dashboard.routes.market.market_lab_startup_error", return_value=None
         ):
             response = self.client.get("/api/market-lab/research?symbol=tcs&fresh=1")
         self.assertEqual(response.status_code, 200)

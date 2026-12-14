@@ -225,6 +225,8 @@ pytest
 
 `.github/workflows/ci.yml` runs the same lint and tests on every push and pull request. `ruff.toml` enables correctness rules (syntax errors, undefined names, unused/duplicate definitions, mutable defaults), not style rules.
 
+Dashboard code layout: `dashboard/app.py` builds the Flask app (access guard, shared services and helpers) and calls `register(app, ctx)` in each module of `dashboard/routes/` — `market`, `fno`, `forex`, `charts`, `research`, `paper` and `signals`. Shared helpers reach a route module through `ctx`; add a new route to the module for its area.
+
 `nifty-institutional-intelligence/` (an early Streamlit/DuckDB prototype) was removed from this repo; its one new idea lives on as the Smart Money Index card. A copy of its source is kept outside the repo in `C:\Users\e108248\archive\nifty-institutional-intelligence`.
 
 Technical indicators (EMA, Wilder RMA/ATR, RSI, VWAP, volume ratio) live in one place, `indicators/technical.py`. The signal engine, Pine port, Market Lab swing scanner, F&O options engine and forex engine all use it, so a fix there applies everywhere.
