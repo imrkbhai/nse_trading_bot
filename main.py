@@ -216,6 +216,24 @@ def main():
 
     threading.Thread(target=refresh_context, daemon=True, name="context-startup").start()
 
+    def ensure_fii_dii(startup: bool = False):
+        """Download the FII/DII cash report only when the saved one is not the latest published session."""
+        try:
+            res = market_context.ensure_latest_fii_dii()
+        except Exception as exc:
+            logger.warning(f"FII/DII check failed: {exc}")
+            return
+        fmt = lambda d: d.strftime("%d-%b-%Y") if d else "none"
+        if res["status"] == "updated":
+            logger.info(f"FII/DII report downloaded: {fmt(res['saved'])} (latest)")
+        elif res["status"] == "stale":
+            logger.warning(f"FII/DII report is {fmt(res['saved'])}, latest is {fmt(res['expected'])}: "
+                           f"{res['error']}. Retrying every 15 min.")
+        elif startup:
+            logger.info(f"FII/DII report is up to date ({fmt(res['saved'])})")
+
+    threading.Thread(target=ensure_fii_dii, kwargs={"startup": True}, daemon=True, name="fii-dii-startup").start()
+
     # Telegram reminder before / when the Fyers token expires.
     import os
     from alerts.telegram_notifier import TelegramNotifier
@@ -290,11 +308,12 @@ def main():
         trigger=CronTrigger(minute="*/5", hour="9-15", day_of_week="mon-fri", timezone=IST),
         id="market_context", name="Market context", misfire_grace_time=120, max_instances=1,
     )
-    # NSE posts the provisional FII/DII cash figures in the evening; download and save them so the
-    # FII/DII page keeps the last report while NSE is unreachable.
+    # NSE posts the provisional FII/DII cash figures in the evening. Every 15 minutes, download the report if
+    # the saved one is not the latest published session (no request while it is current), so a missed or
+    # failed download is retried until it succeeds and the FII/DII page keeps the last report meanwhile.
     scheduler.add_job(
-        market_context.fii_dii_report,
-        trigger=CronTrigger(minute="*/15", hour="17-23", day_of_week="mon-fri", timezone=IST),
+        ensure_fii_dii,
+        trigger=CronTrigger(minute="*/15", timezone=IST),
         id="fii_dii_download", name="FII/DII cash report", misfire_grace_time=300, max_instances=1,
     )
     # Renew the token after Fyers' 06:30 expiry (every day: weekend logins keep Monday ready), then remind

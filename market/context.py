@@ -10,7 +10,8 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Callable, List, Optional
 from zoneinfo import ZoneInfo
@@ -106,6 +107,25 @@ class FiiDiiStore:
             return []
         day = max((r.get("date") for r in records), key=_report_day)
         return [r for r in records if r.get("date") == day]
+
+    def latest_day(self) -> Optional[date]:
+        records = self.latest()
+        day = _report_day(records[0].get("date")) if records else datetime.min
+        return None if day == datetime.min else day.date()
+
+
+# NSE posts the provisional FII/DII cash figures for a session in the evening.
+FII_DII_PUBLISH_TIME = dt_time(18, 0)
+
+
+def expected_fii_dii_day(now: Optional[datetime] = None) -> date:
+    """The newest session whose FII/DII cash report NSE should have published by ``now`` (IST)."""
+    from market.holidays import is_trading_day, previous_trading_day
+    now = (now or datetime.now(IST)).astimezone(IST)
+    today = now.date()
+    if is_trading_day(today) and now.time() >= FII_DII_PUBLISH_TIME:
+        return today
+    return previous_trading_day(today)
 
 
 def cpr(high: float, low: float, close: float) -> dict:
@@ -260,6 +280,41 @@ class MarketContextService:
                 "from_saved": bool(error and records),
                 "error": error,
             }
+
+    def ensure_latest_fii_dii(self, now: Optional[datetime] = None) -> dict:
+        """Download the FII/DII cash report only if the saved one is older than the newest published session.
+
+        Returns {"status": "current" | "updated" | "stale" | "no_store", "saved": date, "expected": date,
+        "error": str | None}; "stale" means the download failed or NSE has not posted the new report yet.
+        """
+        expected = expected_fii_dii_day(now)
+        if self._fii_store is None:
+            return {"status": "no_store", "saved": None, "expected": expected, "error": None}
+        saved = self._fii_store.latest_day()
+        if saved is not None and saved >= expected:
+            return {"status": "current", "saved": saved, "expected": expected, "error": None}
+        error = None
+        try:
+            data = self._fii_fetch()
+        except Exception as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            error = f"NSE unavailable ({f'HTTP {status_code}' if status_code is not None else type(exc).__name__})"
+            data = []
+        if data:
+            try:
+                self._fii_store.save(data)
+            except OSError as exc:
+                error = f"Could not save the FII/DII report: {exc}"
+            with self._lock:
+                self._fii = (time.monotonic(), data, None)
+                self._cache = None          # the next market-context snapshot picks up the new figures
+        elif error is None:
+            error = "NSE returned no data"
+        new = self._fii_store.latest_day()
+        status = "updated" if new is not None and new >= expected else "stale"
+        if status == "stale" and error is None:
+            error = f"NSE has not posted the {expected:%d-%b-%Y} report yet"
+        return {"status": status, "saved": new, "expected": expected, "error": error}
 
     def _fii_dii(self, ctx: dict) -> List[dict]:
         # A fresh download is kept for fii_ttl; a failure (even one answered from the saved

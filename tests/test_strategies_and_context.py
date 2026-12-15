@@ -247,6 +247,37 @@ class ContextTests(unittest.TestCase):
             self.assertIn("NSE unavailable (HTTP 503)", report["error"])
             self.assertIsNotNone(report["saved_at"])
 
+    def test_ensure_latest_fii_dii_downloads_only_when_the_saved_report_is_old(self):
+        from datetime import date as _date
+
+        from market.context import IST, expected_fii_dii_day
+        ist = lambda *a: datetime(*a, tzinfo=IST)
+        # Mon 14-Dec-2026: before 18:00 the latest is Friday 11-Dec; from 18:00 it is Monday itself.
+        self.assertEqual(expected_fii_dii_day(ist(2026, 12, 14, 9, 30)), _date(2026, 12, 11))
+        self.assertEqual(expected_fii_dii_day(ist(2026, 12, 14, 18, 0)), _date(2026, 12, 14))
+        self.assertEqual(expected_fii_dii_day(ist(2026, 12, 13, 20, 0)), _date(2026, 12, 11))   # Sunday
+        with tempfile.TemporaryDirectory() as tmp:
+            store = FiiDiiStore(Path(tmp) / "fii_dii_cash.json")
+            store.save([{"category": "FII", "date": "09-Dec-2026", "buy": 1, "sell": 2, "net": 3412.23}])
+            new = [{"category": "FII", "date": "14-Dec-2026", "buy": 5, "sell": 4, "net": 1.0}]
+            fetch = Mock(return_value=new)
+            svc = MarketContextService(lambda: None, lambda: None, fii_fetch=fetch, fii_store=store)
+
+            got = svc.ensure_latest_fii_dii(ist(2026, 12, 15, 9, 30))       # saved 09-Dec, latest 14-Dec
+            self.assertEqual((got["status"], got["saved"]), ("updated", _date(2026, 12, 14)))
+            self.assertEqual(svc.fii_dii_report()["records"][0]["date"], "14-Dec-2026")
+            again = svc.ensure_latest_fii_dii(ist(2026, 12, 15, 10, 0))      # already current: no download
+            self.assertEqual(again["status"], "current")
+            fetch.assert_called_once_with()
+
+            response = requests.Response()
+            response.status_code = 503
+            blocked = MarketContextService(lambda: None, lambda: None, fii_store=store,
+                                           fii_fetch=Mock(side_effect=requests.HTTPError("x", response=response)))
+            stale = blocked.ensure_latest_fii_dii(ist(2026, 12, 15, 18, 30))  # 15-Dec now due, NSE blocked
+            self.assertEqual((stale["status"], stale["saved"]), ("stale", _date(2026, 12, 14)))
+            self.assertEqual(stale["error"], "NSE unavailable (HTTP 503)")
+
     def test_nse_gap_is_independent_of_fyers_candles(self):
         gap = {
             "gap_pts": -12.4, "gap_open": 99.0, "gap_previous_close": 111.4,
