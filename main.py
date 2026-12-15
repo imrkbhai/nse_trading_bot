@@ -251,10 +251,11 @@ def main():
         logger.info(f"Fyers token valid for {exp['hours_left']:.1f} h (expires {exp['expires_at']})")
 
     # ── Web dashboard in background thread ───────────────────────────────────
-    if cfg.ORDERFLOW_ENABLED:
+    from market.order_flow import recorder_enabled
+    if recorder_enabled(cfg.ORDERFLOW_ENABLED):
         from market.order_flow import get_recorder
         get_recorder().start()
-        logger.info("Order flow recorder on for %s futures (ORDERFLOW_ENABLED=false turns it off)", cfg.ORDERFLOW_UNDERLYINGS)
+        logger.info("Order flow recorder on for %s futures (switch it off on the Order Flow page)", cfg.ORDERFLOW_UNDERLYINGS)
 
     web_thread = threading.Thread(
         target=run_web, args=(cfg, india_market, market_context), daemon=True, name="WebDashboard"

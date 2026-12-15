@@ -89,12 +89,26 @@ def test_route_and_page(tmp_path, monkeypatch):
     assert client.get("/api/orderflow?tf=7").status_code == 400
 
 
-def test_route_says_recorder_is_off_when_disabled(tmp_path, monkeypatch):
+def test_recorder_switch_starts_stops_and_remembers_the_choice(tmp_path, monkeypatch):
     import market.order_flow as of
     from config import Config
     from dashboard.app import create_app
 
-    monkeypatch.setattr(of, "_recorder", OrderFlowRecorder(lambda: "x:y", ["NIFTY"], data_dir=tmp_path))
+    rec = OrderFlowRecorder(lambda: "x:y", ["NIFTY"], data_dir=tmp_path)
+    calls = []
+    monkeypatch.setattr(rec, "start", lambda: calls.append("start"))
+    monkeypatch.setattr(rec, "stop", lambda: calls.append("stop"))
+    monkeypatch.setattr(of, "_recorder", rec)
+    monkeypatch.setattr(of, "SETTINGS_FILE", tmp_path / "orderflow_settings.json")
     monkeypatch.setattr(Config, "ORDERFLOW_ENABLED", False)
-    status = create_app().test_client().get("/api/orderflow").get_json()["status"]
-    assert status["state"] == "idle" and status["message"].startswith("Recorder off")
+    client = create_app().test_client()
+
+    off = client.get("/api/orderflow").get_json()
+    assert off["enabled"] is False and off["status"]["message"].startswith("Recorder off")
+    on = client.post("/api/orderflow/recorder", json={"enabled": True}).get_json()
+    assert on["enabled"] is True and on["status"]["state"] == "starting" and calls == ["start"]
+    assert of.recorder_enabled(False) is True                       # saved: survives a restart
+    assert client.get("/api/orderflow").get_json()["enabled"] is True
+    assert client.post("/api/orderflow/recorder", json={"enabled": False}).get_json()["enabled"] is False
+    assert calls == ["start", "stop"] and of.recorder_enabled(True) is False
+    assert client.post("/api/orderflow/recorder", json={"enabled": "yes"}).status_code == 400

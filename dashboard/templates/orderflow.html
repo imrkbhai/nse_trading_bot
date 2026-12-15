@@ -27,6 +27,9 @@
   .note { border-left:3px solid var(--amber); padding:7px 11px; background:#d2992212; font-size:.8rem; color:var(--muted); margin-top:10px; }
   .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:.76rem; color:var(--muted); margin-top:6px; }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .rec { border:1px solid var(--border); border-radius:6px; padding:5px 12px; font:inherit; font-weight:600; cursor:pointer; background:var(--panel2); color:var(--muted); }
+  .rec.on { color:#7ee787; border-color:#3fb95088; background:#3fb9501a; } .rec.off { color:#ffb4ad; border-color:#f8514988; background:#f851491a; }
+  .rec:disabled { opacity:.6; cursor:wait; }
 </style>
 </head>
 <body>
@@ -43,6 +46,7 @@
       <select id="tf"><option value="1">1m</option><option value="3">3m</option><option value="5" selected>5m</option><option value="15">15m</option><option value="30">30m</option></select>
       <label for="row">Row (pts)</label><input id="row" type="number" min="0.05" step="0.05" placeholder="auto">
       <label><input type="checkbox" id="auto" checked style="width:auto"> Live</label>
+      <button type="button" id="rec" class="rec" disabled title="Record NIFTY/BANKNIFTY futures ticks from the Fyers live feed (09:10-15:35 IST)">Recorder …</button>
     </div>
   </div>
   <div class="status" id="status" role="status">Loading…</div>
@@ -169,6 +173,7 @@
       if (data.symbol && data.date) $('session').value = `${data.symbol}|${data.date}`;
       if (!$('row').value) $('row').placeholder = `auto ${data.row}`;
       const st = data.status || {};
+      showRecorder(data.enabled);
       $('status').className = 'status' + (st.connected ? ' ready' : st.state === 'error' ? ' error' : '');
       $('status').textContent = `${st.message || ''}${st.last_tick ? ` · last tick ${st.last_tick.slice(11)}` : ''} · ${data.ticks} snapshots in this session · ${data.source}`;
       const b = data.bars, last = b[b.length - 1];
@@ -182,8 +187,37 @@
       $('status').className = 'status error';
       $('status').textContent = `Order flow unavailable: ${e.message}`;
     }
-    if ($('auto').checked && data && data.status && data.status.connected) timer = setTimeout(load, 5000);
+    // Keep refreshing while recording, and while a just-enabled recorder is still connecting.
+    if ($('auto').checked && data && data.status && (data.status.connected || (data.enabled && data.status.state !== 'idle')))
+      timer = setTimeout(load, 5000);
   }
+  function showRecorder(on) {
+    const b = $('rec');
+    b.disabled = false;
+    b.className = 'rec ' + (on ? 'on' : 'off');
+    b.textContent = on ? '● Recorder ON' : '○ Recorder OFF';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  $('rec').addEventListener('click', async () => {
+    const want = !(data && data.enabled);
+    $('rec').disabled = true;
+    try {
+      const res = await fetch('/api/orderflow/recorder', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                          body: JSON.stringify({enabled: want})});
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.error || res.statusText);
+      if (data) data.enabled = r.enabled;
+      showRecorder(r.enabled);
+      $('status').className = 'status';
+      $('status').textContent = r.status && r.status.message || '';
+      clearTimeout(timer);
+      timer = setTimeout(load, r.enabled ? 3000 : 300);
+    } catch (e) {
+      $('rec').disabled = false;
+      $('status').className = 'status error';
+      $('status').textContent = `Could not switch the recorder: ${e.message}`;
+    }
+  });
   ['session', 'tf', 'row'].forEach(id => $(id).addEventListener('change', load));
   $('auto').addEventListener('change', load);
   window.addEventListener('resize', draw);

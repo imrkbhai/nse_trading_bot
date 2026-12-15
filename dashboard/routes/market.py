@@ -123,7 +123,7 @@ def register(app, ctx):
         from datetime import date as _date
 
         from config import Config
-        from market.order_flow import DEFAULT_ROW, SOURCE, build_bars, get_recorder, underlying_of
+        from market.order_flow import DEFAULT_ROW, SOURCE, build_bars, get_recorder, recorder_enabled, underlying_of
 
         rec = get_recorder()
         recorded = rec.recorded()
@@ -139,12 +139,30 @@ def register(app, ctx):
         if tf not in (1, 3, 5, 15, 30) or not 0.05 <= row <= 500:
             return jsonify({"error": "tf must be 1, 3, 5, 15 or 30 and row 0.05-500"}), 400
         ticks = rec.load(symbol, day) if symbol else []
+        enabled = recorder_enabled(Config().ORDERFLOW_ENABLED)
         status = rec.status
-        if status.get("state") == "idle" and not Config().ORDERFLOW_ENABLED:
-            status = dict(status, message="Recorder off (set ORDERFLOW_ENABLED=true and restart to record)")
+        if not enabled and status.get("state") in ("idle", "off"):
+            status = dict(status, message="Recorder off (switch it on to record)")
         return jsonify({"symbol": symbol, "date": day.isoformat(), "tf": tf, "row": row, "ticks": len(ticks),
                         "bars": build_bars(ticks, tf, row), "recorded": recorded, "status": status,
-                        "live_symbols": rec.symbols(), "source": SOURCE})
+                        "enabled": enabled, "live_symbols": rec.symbols(), "source": SOURCE})
+
+    @app.route("/api/orderflow/recorder", methods=["POST"])
+    def api_orderflow_recorder():
+        """Switch the tick recorder on or off; the choice is saved and applied at the next start too."""
+        from market.order_flow import get_recorder, save_recorder_enabled
+
+        enabled = (request.get_json(silent=True) or {}).get("enabled")
+        if not isinstance(enabled, bool):
+            return jsonify({"error": "enabled must be true or false"}), 400
+        save_recorder_enabled(enabled)
+        rec = get_recorder()
+        if enabled:
+            rec.start()
+            rec.status.update(state="starting", message="Starting the recorder…")
+        else:
+            rec.stop()
+        return jsonify({"enabled": enabled, "status": rec.status})
 
     @app.route("/api/market/global-cues")
     def api_market_global_cues():

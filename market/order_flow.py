@@ -307,10 +307,34 @@ class OrderFlowRecorder:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
+        self._thread = None
         self._disconnect()
+        self.status.update(state="off", message="Recorder off (switch it on to record)", connected=False)
 
     def symbols(self) -> Dict[str, str]:
         return dict(self._symbols)
+
+
+SETTINGS_FILE = ROOT / "db" / "orderflow_settings.json"
+
+
+def recorder_enabled(default: bool, path: Optional[Path] = None) -> bool:
+    """The On/Off choice saved from the Order Flow page; ``default`` (ORDERFLOW_ENABLED) until one is saved."""
+    try:
+        value = json.loads((path or SETTINGS_FILE).read_text(encoding="utf-8")).get("enabled")
+    except (OSError, ValueError, AttributeError):
+        return default
+    return value if isinstance(value, bool) else default
+
+
+def save_recorder_enabled(enabled: bool, path: Optional[Path] = None) -> None:
+    path = path or SETTINGS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"enabled": bool(enabled)}), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 _recorder: Optional[OrderFlowRecorder] = None
